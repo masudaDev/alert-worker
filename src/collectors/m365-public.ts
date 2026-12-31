@@ -1,12 +1,14 @@
+/**
+ * Microsoft 365 公式パブリックステータスフィードコレクター。
+ *
+ * Entra ID アプリ登録なしで利用できる公開フィード（`status.cloud.microsoft`）を
+ * ETag / Last-Modified キャッシュ付きで監視し、大規模・広域障害を検知する。
+ */
+import { APP_CONSTANTS, EXTERNAL_URLS } from '../config/constants';
 import { matchAzureServices, matchM365Services } from '../config/tech-stack';
 import type { RawCollectedItem } from '../types';
 import { parseFeedXml } from '../utils/xml';
 import type { Collector, CollectorContext, CollectorResult } from './types';
-
-/**
- * 認証不要で利用できる Microsoft 365 公式パブリックステータスフィード（大規模・広域障害向け）
- */
-const M365_PUBLIC_FEED_URL = 'https://status.cloud.microsoft/api/feed/mac';
 
 export class M365PublicCollector implements Collector {
   readonly source = 'M365_PUBLIC' as const;
@@ -16,13 +18,13 @@ export class M365PublicCollector implements Collector {
     const prevState = await ctx.stateRepo.get(this.source);
 
     const headers: Record<string, string> = {
-      'User-Agent': 'alert-worker/1.0',
+      'User-Agent': APP_CONSTANTS.USER_AGENT,
       Accept: 'application/rss+xml, application/xml, text/xml',
     };
     if (prevState?.etag) headers['If-None-Match'] = prevState.etag;
     if (prevState?.last_modified) headers['If-Modified-Since'] = prevState.last_modified;
 
-    const res = await fetchFn(M365_PUBLIC_FEED_URL, { headers });
+    const res = await fetchFn(EXTERNAL_URLS.M365_PUBLIC_FEED, { headers });
     if (res.status === 304) {
       await ctx.stateRepo.save(this.source, prevState?.etag, prevState?.last_modified);
       return { source: this.source, items: [], skippedByNotModified: true };
@@ -40,7 +42,7 @@ export class M365PublicCollector implements Collector {
       const matchedM365 = matchM365Services(combined);
       const matchedEntra = matchAzureServices(combined).filter((s) => s === 'Microsoft Entra ID');
 
-      // M365全般の広域障害（"Microsoft 365" や "all services" 等）も念のためAIへ渡す
+      // 個別サービス名の記載がない M365 全般の広域障害も取りこぼさないよう AI 判定へ回す
       const isBroadM365 =
         matchedM365.length > 0 ||
         matchedEntra.length > 0 ||
@@ -55,7 +57,7 @@ export class M365PublicCollector implements Collector {
         source: 'M365_PUBLIC',
         externalId: item.id,
         title: item.title,
-        url: item.link || 'https://status.cloud.microsoft/',
+        url: item.link || EXTERNAL_URLS.M365_PUBLIC_WEB,
         description: item.description || item.title,
         publishedAt: item.publishedAt,
         updatedAt: item.updatedAt,

@@ -1,9 +1,17 @@
+/**
+ * 日次ダイジェスト & 週次稼働ハートビート送信ジョブ（毎日 09:00 JST 実行）。
+ *
+ * - D1 に `PENDING_DIGEST` として蓄積された MEDIUM / LOW 脆弱性をまとめて 1 通の通知として送信する
+ * - 毎週月曜（かつ `ENABLE_WEEKLY_HEARTBEAT=true`）は、蓄積が 0 件でも直近 7 日間の稼働サマリーを送信する
+ */
+import { APP_CONSTANTS, JOB_LIMITS } from '../config/constants';
 import { AlertRepository, JobRunRepository } from '../db/repository';
 import { createNotifier } from '../notifiers';
 import type { AlertNotification } from '../notifiers/notifier';
 import type { ActionableSeverity, Env, JobExecutionSummary } from '../types';
 import { formatJstDate, isJstMonday } from '../utils/date';
 
+/** D1 に保存された JSON 配列文字列を安全に `string[]` へ復元する */
 function parseJsonStringArray(raw: string): string[] {
   try {
     const parsed = JSON.parse(raw);
@@ -13,6 +21,9 @@ function parseJsonStringArray(raw: string): string[] {
   }
 }
 
+/**
+ * 日次ダイジェストジョブのメインエントリポイント
+ */
 export async function runDailyDigestJob(
   env: Env,
   options?: { dryRun?: boolean; now?: Date },
@@ -26,8 +37,10 @@ export async function runDailyDigestJob(
   const runId = dryRun ? null : await jobRunRepo.startRun('DIGEST');
   const errors: string[] = [];
 
-  const pending = await alertRepo.listPendingDigest(50);
-  const enableWeeklyHeartbeat = (env.ENABLE_WEEKLY_HEARTBEAT ?? 'true').toLowerCase() === 'true';
+  const pending = await alertRepo.listPendingDigest(JOB_LIMITS.DIGEST_MAX_ITEMS);
+  const enableWeeklyHeartbeat =
+    (env.ENABLE_WEEKLY_HEARTBEAT ?? APP_CONSTANTS.DEFAULT_ENABLE_WEEKLY_HEARTBEAT).toLowerCase() ===
+    'true';
   const sendHeartbeat = enableWeeklyHeartbeat && isJstMonday(now);
 
   let weeklyHeartbeatSummary: string | undefined;
@@ -38,6 +51,7 @@ export async function runDailyDigestJob(
 
   let notifiedCount = 0;
 
+  // ダイジェスト対象が 1 件以上あるか、月曜ハートビート送信日の場合のみ通知を実行
   if (pending.length > 0 || sendHeartbeat) {
     const items: AlertNotification[] = pending.map((row) => ({
       category: row.category,
@@ -61,6 +75,7 @@ export async function runDailyDigestJob(
         weeklyHeartbeatSummary,
       });
 
+      // ハートビートのみの送信時は 1 件としてカウント
       notifiedCount = items.length > 0 ? items.length : 1;
       if (!dryRun && pending.length > 0) {
         await alertRepo.markAlertsSent(pending.map((p) => p.id));
@@ -77,7 +92,8 @@ export async function runDailyDigestJob(
       fetchedCount: pending.length,
       analyzedCount: 0,
       notifiedCount,
-      errorMessage: errors.length > 0 ? errors.join('\n').slice(0, 2000) : undefined,
+      errorMessage:
+        errors.length > 0 ? errors.join('\n').slice(0, JOB_LIMITS.ERROR_LOG_MAX_LENGTH) : undefined,
     });
   }
 

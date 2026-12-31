@@ -1,9 +1,21 @@
+/**
+ * Azure / Azure DevOps / Microsoft 365 障害監視ジョブ（10分おき実行）。
+ *
+ * 処理フロー:
+ * 1. 各クラウドコレクターから障害情報を収集（Graph API は設定時のみ自動追加）
+ * 2. D1 の `content_hash` で変更がない既存インシデントを除外
+ * 3. 新規・更新インシデントを Gemini API で対象判定・ステータス評価・日本語要約
+ * 4. 対象かつ「未通知またはステータス変化あり」の場合のみ即時通知（初回から RESOLVED の古い障害は除外）
+ * 5. Azure DevOps が healthy へ復帰した場合は未復旧レコードを自動復旧通知
+ * 6. 全コレクター失敗がしきい値回数連続した場合はシステムエラー通知を発報
+ */
 import { GeminiAnalyzer } from '../analyzer/gemini';
 import { AzureDevOpsCollector } from '../collectors/azure-devops';
 import { AzureStatusCollector } from '../collectors/azure-status';
 import { M365GraphCollector } from '../collectors/m365-graph';
 import { M365PublicCollector } from '../collectors/m365-public';
 import type { Collector } from '../collectors/types';
+import { JOB_LIMITS } from '../config/constants';
 import {
   AlertRepository,
   CollectorStateRepository,
@@ -20,14 +32,14 @@ import type {
 } from '../types';
 import { sha256Hex } from '../utils/hash';
 
-const MAX_OUTAGE_ANALYZE_PER_RUN = 10;
-
+/** ユニットテスト時に依存コンポーネントを差し替えるためのオプション */
 export interface CloudOutageJobDeps {
   collectors?: Collector[];
   analyzer?: GeminiAnalyzer;
   fetchFn?: typeof fetch;
 }
 
+/** D1 に JSON 文字列として保存された文字列配列を安全に復元する */
 function safeJsonArray(jsonStr: string | null | undefined): string[] {
   if (!jsonStr) return [];
   try {
@@ -38,6 +50,9 @@ function safeJsonArray(jsonStr: string | null | undefined): string[] {
   }
 }
 
+/**
+ * クラウド障害監視ジョブのメインエントリポイント
+ */
 export async function runCloudOutageJob(
   env: Env,
   options?: { dryRun?: boolean },
@@ -55,6 +70,7 @@ export async function runCloudOutageJob(
     new AzureDevOpsCollector(),
     new M365PublicCollector(),
   ];
+  // Entra ID 認証情報が設定されている場合のみ Graph Service Health API を追加
   if (M365GraphCollector.isConfigured(env)) {
     defaultCollectors.push(new M365GraphCollector());
   }
@@ -66,6 +82,7 @@ export async function runCloudOutageJob(
   let azdoCollectorSucceeded = false;
   let azdoActiveIds = new Set<string>();
 
+  // 各コレクターを独立して実行し、1つの失敗が他の監視ソースを止めないようにする
   for (const collector of collectors) {
     try {
       const res = await collector.collect({ env, stateRepo, fetchFn: deps?.fetchFn });
@@ -83,7 +100,7 @@ export async function runCloudOutageJob(
   let analyzedCount = 0;
   let notifiedCount = 0;
 
-  // 1. 新規および更新された障害アイテムを分析・通知
+  // 1. 新規および本文が更新された障害アイテムだけを AI 分析候補に絞り込む
   const itemsToProcess: Array<{
     item: RawCollectedItem;
     contentHash: string;
@@ -104,7 +121,10 @@ export async function runCloudOutageJob(
 
   candidateCount = itemsToProcess.length;
 
-  for (const { item, contentHash, existing } of itemsToProcess.slice(0, MAX_OUTAGE_ANALYZE_PER_RUN)) {
+  for (const { item, contentHash, existing } of itemsToProcess.slice(
+    0,
+    JOB_LIMITS.MAX_OUTAGE_ANALYZE_PER_RUN,
+  )) {
     try {
       const { result, rawJson } = await analyzer.analyzeCloudOutage(item);
       analyzedCount++;
@@ -189,6 +209,7 @@ export async function runCloudOutageJob(
   }
 
   // 2. Azure DevOps が healthy に戻った場合の自動復旧通知
+  // （API 取得自体が失敗した際に誤って復旧扱いしないよう `azdoCollectorSucceeded` を必須とする）
   if (azdoCollectorSucceeded) {
     const activeAzdoAlerts = await alertRepo.listActiveOutagesBySource('AZURE_DEVOPS');
     for (const active of activeAzdoAlerts) {
@@ -198,7 +219,8 @@ export async function runCloudOutageJob(
         category: 'AZURE_OUTAGE',
         severity: active.severity === 'NONE' ? 'LOW' : active.severity,
         titleJa: `${active.title_ja ?? active.raw_title}（復旧確認）`,
-        summaryJa: 'Azure DevOps Status API で対象リージョンのステータスが正常（Healthy）に戻ったことを確認しました。',
+        summaryJa:
+          'Azure DevOps Status API で対象リージョンのステータスが正常（Healthy）に戻ったことを確認しました。',
         actionOrImpactJa: '影響を受けていたパイプラインやリポジトリ操作の復旧をご確認ください。',
         affectedTargets: safeJsonArray(active.affected_stacks),
         affectedRegions: safeJsonArray(active.affected_regions),
@@ -243,6 +265,7 @@ export async function runCloudOutageJob(
     }
   }
 
+  // 実行結果ステータス判定およびジョブ履歴・連続失敗アラートの記録
   const allCollectorsFailed = errors.length >= collectors.length && allCollected.length === 0;
   const status = allCollectorsFailed
     ? 'FAILED'
@@ -256,16 +279,18 @@ export async function runCloudOutageJob(
       fetchedCount: allCollected.length,
       analyzedCount,
       notifiedCount,
-      errorMessage: errors.length > 0 ? errors.join('\n').slice(0, 2000) : undefined,
+      errorMessage:
+        errors.length > 0 ? errors.join('\n').slice(0, JOB_LIMITS.ERROR_LOG_MAX_LENGTH) : undefined,
     });
 
     if (status === 'FAILED') {
-      const recent = await jobRunRepo.getRecentRuns('CLOUD_OUTAGE', 3);
-      if (recent.length >= 3 && recent.every((r) => r.status === 'FAILED')) {
+      const threshold = JOB_LIMITS.CONSECUTIVE_FAILURE_ALERT_THRESHOLD;
+      const recent = await jobRunRepo.getRecentRuns('CLOUD_OUTAGE', threshold);
+      if (recent.length >= threshold && recent.every((r) => r.status === 'FAILED')) {
         await notifier
           .sendSystemNotice({
             level: 'ERROR',
-            title: 'クラウド障害監視ジョブ（Azure/M365）が3回連続で失敗しています',
+            title: `クラウド障害監視ジョブ（Azure/M365）が${threshold}回連続で失敗しています`,
             message: errors.join('\n'),
           })
           .catch(() => {});

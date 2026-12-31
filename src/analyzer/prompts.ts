@@ -1,9 +1,19 @@
+/**
+ * Gemini API へ渡すシステムプロンプトおよびユーザープロンプトのビルダー群。
+ *
+ * 監視対象の技術スタック・クラウドサービス定義（`tech-stack.ts`）を動的に埋め込み、
+ * 評価基準（重要度・バージョン判定・リージョン判定）を一貫したルールで指示する。
+ */
+import { GEMINI_CONFIG } from '../config/constants';
 import {
   formatCloudTargetsForPrompt,
   formatTechStackForPrompt,
 } from '../config/tech-stack';
 import type { RawCollectedItem } from '../types';
 
+/**
+ * 脆弱性・セキュリティアドバイザリ分析用のシステムプロンプトを生成する
+ */
 export function buildVulnerabilitySystemPrompt(): string {
   return [
     'あなたはセキュリティアナリスト兼個人向け異常検知エージェントです。',
@@ -26,6 +36,10 @@ export function buildVulnerabilitySystemPrompt(): string {
   ].join('\n');
 }
 
+/**
+ * 収集済みの脆弱性アイテムを Gemini 入力用テキストへ整形する。
+ * 長大なアドバイザリ本文によるトークン超過を防ぐため、本文を上限文字数で切り詰める。
+ */
 export function buildVulnerabilityUserPrompt(item: RawCollectedItem): string {
   const metaText = item.metadata ? JSON.stringify(item.metadata, null, 2) : 'なし';
   return [
@@ -39,10 +53,13 @@ export function buildVulnerabilityUserPrompt(item: RawCollectedItem): string {
     `追加メタデータ:\n${metaText}`,
     '',
     '本文・詳細:',
-    item.description.slice(0, 8000),
+    item.description.slice(0, GEMINI_CONFIG.MAX_PROMPT_DESCRIPTION_LENGTH),
   ].join('\n');
 }
 
+/**
+ * Azure / Microsoft 365 障害分析用のシステムプロンプトを生成する
+ */
 export function buildCloudOutageSystemPrompt(): string {
   return [
     'あなたはクラウドインフラ・SaaS監視アナリストです。',
@@ -64,6 +81,9 @@ export function buildCloudOutageSystemPrompt(): string {
   ].join('\n');
 }
 
+/**
+ * 収集済みのクラウド障害アイテムを Gemini 入力用テキストへ整形する
+ */
 export function buildCloudOutageUserPrompt(item: RawCollectedItem): string {
   const metaText = item.metadata ? JSON.stringify(item.metadata, null, 2) : 'なし';
   return [
@@ -78,6 +98,6 @@ export function buildCloudOutageUserPrompt(item: RawCollectedItem): string {
     `追加メタデータ:\n${metaText}`,
     '',
     '本文・詳細:',
-    item.description.slice(0, 8000),
+    item.description.slice(0, GEMINI_CONFIG.MAX_PROMPT_DESCRIPTION_LENGTH),
   ].join('\n');
 }

@@ -1,3 +1,11 @@
+/**
+ * Cloudflare D1 データベースへのアクセスを担うリポジトリ群。
+ *
+ * - `AlertRepository`: 検知アラートの重複排除・ステータス更新・日次ダイジェストキュー管理
+ * - `JobRunRepository`: 定期ジョブの実行履歴・死活監視・週次サマリー集計
+ * - `CollectorStateRepository`: フィード取得時の ETag / Last-Modified キャッシュ管理
+ */
+import { JOB_LIMITS } from '../config/constants';
 import type {
   AlertCategory,
   AlertRecord,
@@ -12,6 +20,7 @@ import type {
   VersionImpact,
 } from '../types';
 
+/** `AlertRepository#upsertAlert` への入力データ */
 export interface UpsertAlertInput {
   category: AlertCategory;
   source: AlertSource;
@@ -36,9 +45,15 @@ export interface UpsertAlertInput {
   notifiedAt?: string | null;
 }
 
+/**
+ * `alerts` テーブル用リポジトリ
+ */
 export class AlertRepository {
   constructor(private readonly db: D1Database) {}
 
+  /**
+   * ソース名と外部 ID の組み合わせで既存アラートを検索する（重複排除・更新検知用）
+   */
   async findBySourceAndExternalId(
     source: AlertSource,
     externalId: string,
@@ -49,6 +64,10 @@ export class AlertRepository {
       .first<AlertRecord>();
   }
 
+  /**
+   * アラートを新規挿入または `(source, external_id)` の一意制約に基づき更新する。
+   * `notified_at` は新規値が null の場合に既存の通知日時を保持する（`COALESCE`）。
+   */
   async upsertAlert(input: UpsertAlertInput): Promise<void> {
     await this.db
       .prepare(
@@ -111,6 +130,9 @@ export class AlertRepository {
       .run();
   }
 
+  /**
+   * コンテンツ差分がなく再分析をスキップしたレコードの最終確認日時だけを更新する
+   */
   async touchLastChecked(source: AlertSource, externalId: string): Promise<void> {
     await this.db
       .prepare(
@@ -120,7 +142,10 @@ export class AlertRepository {
       .run();
   }
 
-  async listPendingDigest(limit = 50): Promise<AlertRecord[]> {
+  /**
+   * 日次ダイジェスト送信待ち（`PENDING_DIGEST`）の有効アラートを重要度の高い順に取得する
+   */
+  async listPendingDigest(limit: number = JOB_LIMITS.DIGEST_MAX_ITEMS): Promise<AlertRecord[]> {
     const result = await this.db
       .prepare(
         `SELECT * FROM alerts
@@ -142,6 +167,9 @@ export class AlertRepository {
     return result.results;
   }
 
+  /**
+   * 指定 ID 群の通知ステータスを一括で `SENT` に更新する（日次ダイジェスト送信完了後に使用）
+   */
   async markAlertsSent(ids: number[]): Promise<void> {
     if (ids.length === 0) return;
     const placeholders = ids.map(() => '?').join(', ');
@@ -155,6 +183,9 @@ export class AlertRepository {
       .run();
   }
 
+  /**
+   * 単一アラートの通知ステータスを更新する（`SENT` の場合のみ `notified_at` を現在時刻へ更新）
+   */
   async markNotificationStatus(
     source: AlertSource,
     externalId: string,
@@ -171,6 +202,10 @@ export class AlertRepository {
       .run();
   }
 
+  /**
+   * 指定ソースで現在「通知済み・未復旧」となっているクラウド障害一覧を取得する。
+   * Azure DevOps が healthy へ復帰した際の自動復旧通知の検知に使用する。
+   */
   async listActiveOutagesBySource(source: AlertSource): Promise<AlertRecord[]> {
     const result = await this.db
       .prepare(
@@ -187,9 +222,15 @@ export class AlertRepository {
   }
 }
 
+/**
+ * `job_runs` テーブル用リポジトリ
+ */
 export class JobRunRepository {
   constructor(private readonly db: D1Database) {}
 
+  /**
+   * ジョブ開始レコードを挿入し、採番された実行 ID を返す
+   */
   async startRun(jobType: JobType): Promise<number> {
     const result = await this.db
       .prepare(
@@ -202,6 +243,9 @@ export class JobRunRepository {
     return Number(result.meta.last_row_id);
   }
 
+  /**
+   * ジョブ終了時の件数・ステータス・エラーメッセージを記録する
+   */
   async finishRun(
     id: number,
     data: {
@@ -230,7 +274,13 @@ export class JobRunRepository {
       .run();
   }
 
-  async getRecentRuns(jobType: JobType, limit = 5): Promise<JobRunRecord[]> {
+  /**
+   * 指定ジョブ種別の直近実行履歴を新しい順に取得する（連続失敗検知等に使用）
+   */
+  async getRecentRuns(
+    jobType: JobType,
+    limit: number = JOB_LIMITS.DEFAULT_RECENT_RUNS_LIMIT,
+  ): Promise<JobRunRecord[]> {
     const result = await this.db
       .prepare(
         `SELECT * FROM job_runs
@@ -243,6 +293,9 @@ export class JobRunRepository {
     return result.results;
   }
 
+  /**
+   * 全ジョブ種別の最新実行レコードを並列取得する（`/health` レスポンス用）
+   */
   async getLatestByAllJobTypes(): Promise<Record<JobType, JobRunRecord | null>> {
     const [outage, vuln, digest] = await Promise.all([
       this.getRecentRuns('CLOUD_OUTAGE', 1),
@@ -256,6 +309,9 @@ export class JobRunRepository {
     };
   }
 
+  /**
+   * 直近 7 日間の全ジョブ稼働実績を集計する（月曜ハートビート通知用）
+   */
   async getWeeklySummary(): Promise<{
     totalRuns: number;
     errorRuns: number;
@@ -280,9 +336,13 @@ export class JobRunRepository {
   }
 }
 
+/**
+ * `collector_state` テーブル用リポジトリ（RSS / API の条件付き取得キャッシュ管理）
+ */
 export class CollectorStateRepository {
   constructor(private readonly db: D1Database) {}
 
+  /** 指定ソースの前回取得状態（ETag / Last-Modified）を取得する */
   async get(source: AlertSource): Promise<CollectorStateRecord | null> {
     return this.db
       .prepare('SELECT * FROM collector_state WHERE source = ? LIMIT 1')
@@ -290,6 +350,7 @@ export class CollectorStateRepository {
       .first<CollectorStateRecord>();
   }
 
+  /** 指定ソースの取得状態と最終取得時刻を upsert する */
   async save(source: AlertSource, etag?: string | null, lastModified?: string | null): Promise<void> {
     await this.db
       .prepare(

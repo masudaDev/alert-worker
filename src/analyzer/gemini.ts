@@ -1,3 +1,10 @@
+/**
+ * Google Gemini API (Structured Outputs) クライアント。
+ *
+ * 収集済みの脆弱性情報およびクラウド障害情報を JSON Schema 付きで分析させ、
+ * 対象判定・重要度評価・日本語要約を型安全な構造化データとして取得する。
+ */
+import { EXTERNAL_URLS, GEMINI_CONFIG } from '../config/constants';
 import type {
   CloudOutageAnalysisResult,
   RawCollectedItem,
@@ -10,8 +17,7 @@ import {
   buildVulnerabilityUserPrompt,
 } from './prompts';
 
-const DEFAULT_GEMINI_MODEL = 'gemini-3.5-flash-lite';
-
+/** 脆弱性分析用の Gemini Structured Outputs スキーマ */
 const VULNERABILITY_RESPONSE_SCHEMA = {
   type: 'OBJECT',
   properties: {
@@ -42,6 +48,7 @@ const VULNERABILITY_RESPONSE_SCHEMA = {
   ],
 };
 
+/** クラウド障害分析用の Gemini Structured Outputs スキーマ */
 const CLOUD_OUTAGE_RESPONSE_SCHEMA = {
   type: 'OBJECT',
   properties: {
@@ -90,17 +97,30 @@ interface GeminiApiResponse {
   };
 }
 
+/**
+ * Gemini API を用いたアラート分析クラス
+ */
 export class GeminiAnalyzer {
   private readonly model: string;
 
+  /**
+   * @param apiKey Gemini API キー
+   * @param model 使用するモデル ID（未指定時は `GEMINI_CONFIG.DEFAULT_MODEL`）
+   * @param fetchFn テスト差し替え用の fetch 実装。
+   *                Cloudflare Workers では `this.fetchFn(...)` 形式の直接呼び出しで
+   *                `Illegal invocation` が起きるため、アロー関数でラップして保持する。
+   */
   constructor(
     private readonly apiKey: string,
     model?: string,
     private readonly fetchFn: typeof fetch = (input, init) => fetch(input, init),
   ) {
-    this.model = model && model.trim().length > 0 ? model.trim() : DEFAULT_GEMINI_MODEL;
+    this.model = model && model.trim().length > 0 ? model.trim() : GEMINI_CONFIG.DEFAULT_MODEL;
   }
 
+  /**
+   * 脆弱性アイテムを分析し、利用技術・バージョンへの影響と重要度を評価する
+   */
   async analyzeVulnerability(
     item: RawCollectedItem,
   ): Promise<{ result: VulnerabilityAnalysisResult; rawJson: string }> {
@@ -111,6 +131,9 @@ export class GeminiAnalyzer {
     );
   }
 
+  /**
+   * Azure / Microsoft 365 の障害アイテムを分析し、対象サービス・リージョン影響とステータスを評価する
+   */
   async analyzeCloudOutage(
     item: RawCollectedItem,
   ): Promise<{ result: CloudOutageAnalysisResult; rawJson: string }> {
@@ -121,6 +144,9 @@ export class GeminiAnalyzer {
     );
   }
 
+  /**
+   * Gemini generateContent API を JSON Schema 指定（Structured Outputs）で呼び出す共通メソッド
+   */
   private async callStructuredOutput<T>(
     systemPrompt: string,
     userPrompt: string,
@@ -130,7 +156,7 @@ export class GeminiAnalyzer {
       throw new Error('GEMINI_API_KEY is not configured');
     }
 
-    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+    const endpoint = `${EXTERNAL_URLS.GEMINI_API_BASE}/${encodeURIComponent(
       this.model,
     )}:generateContent?key=${encodeURIComponent(this.apiKey)}`;
 
@@ -145,12 +171,13 @@ export class GeminiAnalyzer {
         },
       ],
       generationConfig: {
-        temperature: 0.1,
+        temperature: GEMINI_CONFIG.TEMPERATURE,
         responseMimeType: 'application/json',
         responseSchema,
       },
     };
 
+    // Cloudflare Workers ランタイムの `Illegal invocation` 回避のためローカル変数へ取り出して呼ぶ
     const fetchFn = this.fetchFn;
     const res = await fetchFn(endpoint, {
       method: 'POST',

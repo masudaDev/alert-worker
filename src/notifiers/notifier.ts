@@ -1,5 +1,19 @@
+/**
+ * 通知チャネル共通のインターフェース・表示ヘルパー・コンポジット実装。
+ *
+ * Slack / Email で共通利用する重要度カラー・絵文字・日本語ラベルの変換ロジックを集約する。
+ */
+import {
+  CATEGORY_LABELS,
+  NOTIFICATION_COLORS,
+  NOTIFICATION_EMOJIS,
+  SEVERITY_COLOR_MAP,
+  SEVERITY_EMOJI_MAP,
+  VERSION_IMPACT_LABELS,
+} from '../config/constants';
 import type { ActionableSeverity, AlertCategory, IncidentStatus, VersionImpact } from '../types';
 
+/** 即時アラート通知の共通ペイロード */
 export interface AlertNotification {
   category: AlertCategory;
   severity: ActionableSeverity;
@@ -16,18 +30,21 @@ export interface AlertNotification {
   publishedAt?: string;
 }
 
+/** 日次ダイジェスト通知の共通ペイロード */
 export interface DigestNotification {
   dateLabel: string;
   items: AlertNotification[];
   weeklyHeartbeatSummary?: string;
 }
 
+/** システム稼働確認・連続失敗アラート用の共通ペイロード */
 export interface SystemNotice {
   level: 'INFO' | 'ERROR';
   title: string;
   message: string;
 }
 
+/** 各通知チャネル（Slack / Email / Composite / Noop）が実装する共通契約 */
 export interface Notifier {
   readonly name: string;
   sendImmediateAlert(alert: AlertNotification): Promise<void>;
@@ -35,62 +52,41 @@ export interface Notifier {
   sendSystemNotice(notice: SystemNotice): Promise<void>;
 }
 
-export function getSeverityColor(severity: ActionableSeverity, incidentStatus?: IncidentStatus): string {
-  if (incidentStatus === 'RESOLVED') return '#2ECC71';
-  switch (severity) {
-    case 'CRITICAL':
-      return '#E74C3C';
-    case 'HIGH':
-      return '#E67E22';
-    case 'MEDIUM':
-      return '#F1C40F';
-    case 'LOW':
-      return '#3498DB';
-  }
+/**
+ * 重要度および障害ステータスに対応するアクセントカラー（HEX）を返す。
+ * 復旧通知（`RESOLVED`）は重要度に関わらず緑色を優先する。
+ */
+export function getSeverityColor(
+  severity: ActionableSeverity,
+  incidentStatus?: IncidentStatus,
+): string {
+  if (incidentStatus === 'RESOLVED') return NOTIFICATION_COLORS.RESOLVED;
+  return SEVERITY_COLOR_MAP[severity];
 }
 
+/** アラートカテゴリを日本語表示ラベルへ変換する */
 export function getCategoryLabel(category: AlertCategory): string {
-  switch (category) {
-    case 'VULNERABILITY':
-      return '脆弱性・セキュリティ';
-    case 'AZURE_OUTAGE':
-      return 'Azure 障害';
-    case 'M365_OUTAGE':
-      return 'Microsoft 365 障害';
-  }
+  return CATEGORY_LABELS[category];
 }
 
-export function getSeverityEmoji(severity: ActionableSeverity, incidentStatus?: IncidentStatus): string {
-  if (incidentStatus === 'RESOLVED') return '✅';
-  switch (severity) {
-    case 'CRITICAL':
-      return '🚨';
-    case 'HIGH':
-      return '⚠️';
-    case 'MEDIUM':
-      return '🟡';
-    case 'LOW':
-      return 'ℹ️';
-  }
+/** 重要度および障害ステータスに対応する絵文字を返す */
+export function getSeverityEmoji(
+  severity: ActionableSeverity,
+  incidentStatus?: IncidentStatus,
+): string {
+  if (incidentStatus === 'RESOLVED') return NOTIFICATION_EMOJIS.RESOLVED;
+  return SEVERITY_EMOJI_MAP[severity];
 }
 
+/** バージョン影響評価を日本語表示ラベルへ変換する（未指定時は null） */
 export function getVersionImpactLabel(impact?: VersionImpact): string | null {
-  switch (impact) {
-    case 'AFFECTED':
-      return '利用バージョン該当';
-    case 'POSSIBLY_AFFECTED':
-      return '影響の可能性あり（要確認）';
-    case 'UNKNOWN':
-      return 'バージョン影響不明';
-    case 'NOT_AFFECTED':
-      return '影響なし';
-    default:
-      return null;
-  }
+  if (!impact) return null;
+  return VERSION_IMPACT_LABELS[impact] ?? null;
 }
 
 /**
- * 複数の通知チャネル（例: Slack + Email）へ並列送信するコンポジット実装
+ * 複数の通知チャネル（例: Slack + Email）へ並列送信するコンポジット実装。
+ * `Promise.allSettled` を使うことで、片方が失敗しても残りのチャネルへの送信は完了させる。
  */
 export class CompositeNotifier implements Notifier {
   readonly name: string;

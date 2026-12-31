@@ -1,3 +1,10 @@
+/**
+ * 監視対象となる技術スタック・クラウドサービス定義および 1 次フィルタ判定モジュール。
+ *
+ * - 利用バージョンを絞り込みたい場合は `TECH_STACK_PROFILE` 内の各 `versions` を編集する
+ * - システム全体で共有する URL・制限値・Cron 式などは `src/config/constants.ts` で管理する
+ */
+
 export interface TechStackEntry {
   /** 表示名・識別名 */
   name: string;
@@ -347,6 +354,9 @@ export function formatTechStackForPrompt(): string {
   }).join('\n');
 }
 
+/**
+ * Gemini プロンプト埋め込み用のクラウド監視対象（Azure / Microsoft 365）一覧テキストを生成
+ */
 export function formatCloudTargetsForPrompt(): string {
   const azureServices = AZURE_TARGET_SERVICES.map((s) => s.name).join(', ');
   const m365Services = M365_TARGET_SERVICES.map((s) => s.name).join(', ');

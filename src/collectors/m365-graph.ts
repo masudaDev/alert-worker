@@ -1,3 +1,11 @@
+/**
+ * オプション高精度コレクター: Microsoft Graph Service Health API。
+ *
+ * Entra ID のアプリ登録（権限: `ServiceHealth.Read.All`）を行い、
+ * `M365_TENANT_ID` / `M365_CLIENT_ID` / `M365_CLIENT_SECRET` が設定されている場合のみ
+ * 自動有効化され、自テナントに影響する詳細なサービス正常性インシデントを取得する。
+ */
+import { COLLECTOR_CONFIG, EXTERNAL_URLS } from '../config/constants';
 import { matchAzureServices, matchM365Services } from '../config/tech-stack';
 import type { RawCollectedItem } from '../types';
 import type { Collector, CollectorContext, CollectorResult } from './types';
@@ -27,13 +35,12 @@ interface GraphIssuesResponse {
   value?: GraphServiceIssue[];
 }
 
-/**
- * オプション高精度コレクター: Microsoft Graph Service Health API
- * M365_TENANT_ID / M365_CLIENT_ID / M365_CLIENT_SECRET が設定されている場合のみ有効化される
- */
 export class M365GraphCollector implements Collector {
   readonly source = 'M365_GRAPH' as const;
 
+  /**
+   * Graph API 認証に必要な 3 つの Secret がすべて揃っているか判定する
+   */
   static isConfigured(env: CollectorContext['env']): boolean {
     return Boolean(env.M365_TENANT_ID && env.M365_CLIENT_ID && env.M365_CLIENT_SECRET);
   }
@@ -46,9 +53,7 @@ export class M365GraphCollector implements Collector {
     const fetchFn = ctx.fetchFn ?? fetch;
     const token = await this.fetchAccessToken(ctx.env, fetchFn);
 
-    const url =
-      'https://graph.microsoft.com/v1.0/admin/serviceAnnouncement/issues?$orderby=lastModifiedDateTime%20desc&$top=30';
-    const res = await fetchFn(url, {
+    const res = await fetchFn(EXTERNAL_URLS.M365_GRAPH_ISSUES_API, {
       headers: {
         Authorization: `Bearer ${token}`,
         Accept: 'application/json',
@@ -57,7 +62,9 @@ export class M365GraphCollector implements Collector {
 
     if (!res.ok) {
       const text = await res.text();
-      throw new Error(`M365 Graph API failed (${res.status}): ${text.slice(0, 200)}`);
+      throw new Error(
+        `M365 Graph API failed (${res.status}): ${text.slice(0, COLLECTOR_CONFIG.ERROR_SNIPPET_MAX_LENGTH)}`,
+      );
     }
 
     const data = (await res.json()) as GraphIssuesResponse;
@@ -72,6 +79,7 @@ export class M365GraphCollector implements Collector {
         issue.impactDescription ?? '',
       ].join('\n');
 
+      // M365 対象サービスに加え、M365 認証基盤である Microsoft Entra ID の障害も拾う
       const matchedM365 = matchM365Services(combined);
       const matchedEntra = matchAzureServices(combined).filter((s) => s === 'Microsoft Entra ID');
       if (matchedM365.length === 0 && matchedEntra.length === 0) continue;
@@ -83,7 +91,7 @@ export class M365GraphCollector implements Collector {
         source: 'M365_GRAPH',
         externalId: issue.id,
         title: `[${issue.service ?? 'M365'}] ${issue.title ?? issue.id}`,
-        url: 'https://admin.microsoft.com/#/servicehealth',
+        url: EXTERNAL_URLS.M365_ADMIN_SERVICE_HEALTH_WEB,
         description: [
           `Service: ${issue.service ?? 'Unknown'}`,
           `Classification: ${issue.classification ?? 'Unknown'}`,
@@ -110,18 +118,21 @@ export class M365GraphCollector implements Collector {
     return { source: this.source, items: collected };
   }
 
+  /**
+   * Entra ID OAuth2 クライアント資格情報フローで Graph API アクセストークンを取得する
+   */
   private async fetchAccessToken(
     env: CollectorContext['env'],
     fetchFn: typeof fetch,
   ): Promise<string> {
-    const tokenUrl = `https://login.microsoftonline.com/${encodeURIComponent(
+    const tokenUrl = `${EXTERNAL_URLS.ENTRA_LOGIN_BASE}/${encodeURIComponent(
       env.M365_TENANT_ID!,
     )}/oauth2/v2.0/token`;
 
     const body = new URLSearchParams({
       client_id: env.M365_CLIENT_ID!,
       client_secret: env.M365_CLIENT_SECRET!,
-      scope: 'https://graph.microsoft.com/.default',
+      scope: EXTERNAL_URLS.M365_GRAPH_SCOPE,
       grant_type: 'client_credentials',
     });
 

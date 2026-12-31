@@ -1,3 +1,14 @@
+/**
+ * Slack Incoming Webhook（Block Kit）を用いた通知クライアント。
+ *
+ * 重要度別カラーバー付きの即時アラート、および Block Kit の 50 ブロック制限を超えないよう
+ * 自動チャンク分割する日次ダイジェスト送信を提供する。
+ */
+import {
+  NOTIFICATION_COLORS,
+  NOTIFICATION_EMOJIS,
+  SLACK_LIMITS,
+} from '../config/constants';
 import {
   type AlertNotification,
   type DigestNotification,
@@ -23,10 +34,12 @@ interface SlackPayload {
   blocks?: SlackBlock[];
 }
 
+/** Slack mrkdwn の特殊文字（&, <, >）をエスケープする */
 function escapeSlackMrkdwn(text: string): string {
   return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
 
+/** Slack Block Kit のフィールド文字数制限に収まるよう末尾を省略記号で切り詰める */
 function truncate(text: string, maxLen: number): string {
   return text.length > maxLen ? `${text.slice(0, maxLen - 1)}…` : text;
 }
@@ -34,6 +47,10 @@ function truncate(text: string, maxLen: number): string {
 export class SlackWebhookNotifier implements Notifier {
   readonly name = 'slack';
 
+  /**
+   * @param webhookUrl Slack Incoming Webhook URL
+   * @param fetchFn テスト差し替え用の fetch 実装（Workers の `Illegal invocation` 回避のためラップ）
+   */
   constructor(
     private readonly webhookUrl: string,
     private readonly fetchFn: typeof fetch = (input, init) => fetch(input, init),
@@ -52,8 +69,14 @@ export class SlackWebhookNotifier implements Notifier {
   }
 
   async sendSystemNotice(notice: SystemNotice): Promise<void> {
-    const color = notice.level === 'ERROR' ? '#9B59B6' : '#2ECC71';
-    const emoji = notice.level === 'ERROR' ? '🛠️' : '💚';
+    const color =
+      notice.level === 'ERROR'
+        ? NOTIFICATION_COLORS.SYSTEM_ERROR
+        : NOTIFICATION_COLORS.SYSTEM_INFO;
+    const emoji =
+      notice.level === 'ERROR'
+        ? NOTIFICATION_EMOJIS.SYSTEM_ERROR
+        : NOTIFICATION_EMOJIS.SYSTEM_INFO;
     const payload: SlackPayload = {
       text: `${emoji} ${notice.title}`,
       attachments: [
@@ -64,14 +87,14 @@ export class SlackWebhookNotifier implements Notifier {
               type: 'header',
               text: {
                 type: 'plain_text',
-                text: truncate(`${emoji} ${notice.title}`, 145),
+                text: truncate(`${emoji} ${notice.title}`, SLACK_LIMITS.SYSTEM_HEADER_MAX_LENGTH),
               },
             },
             {
               type: 'section',
               text: {
                 type: 'mrkdwn',
-                text: truncate(escapeSlackMrkdwn(notice.message), 2900),
+                text: truncate(escapeSlackMrkdwn(notice.message), SLACK_LIMITS.SYSTEM_BODY_MAX_LENGTH),
               },
             },
           ],
@@ -81,6 +104,9 @@ export class SlackWebhookNotifier implements Notifier {
     await this.postToSlack(payload);
   }
 
+  /**
+   * 即時アラート用の Slack Block Kit ペイロードを組み立てる
+   */
   buildImmediatePayload(alert: AlertNotification): SlackPayload {
     const emoji = getSeverityEmoji(alert.severity, alert.incidentStatus);
     const categoryLabel = getCategoryLabel(alert.category);
@@ -92,7 +118,7 @@ export class SlackWebhookNotifier implements Notifier {
           : '';
     const headerText = truncate(
       `${emoji} [${alert.severity}] ${categoryLabel}${statusSuffix}: ${alert.titleJa}`,
-      148,
+      SLACK_LIMITS.HEADER_MAX_LENGTH,
     );
 
     const fields: Array<{ type: 'mrkdwn'; text: string }> = [
@@ -136,14 +162,14 @@ export class SlackWebhookNotifier implements Notifier {
         type: 'section',
         text: {
           type: 'mrkdwn',
-          text: `*概要:*\n${truncate(escapeSlackMrkdwn(alert.summaryJa), 2500)}`,
+          text: `*概要:*\n${truncate(escapeSlackMrkdwn(alert.summaryJa), SLACK_LIMITS.SECTION_TEXT_MAX_LENGTH)}`,
         },
       },
       {
         type: 'section',
         text: {
           type: 'mrkdwn',
-          text: `*${actionHeading}:*\n${truncate(escapeSlackMrkdwn(alert.actionOrImpactJa), 2500)}`,
+          text: `*${actionHeading}:*\n${truncate(escapeSlackMrkdwn(alert.actionOrImpactJa), SLACK_LIMITS.SECTION_TEXT_MAX_LENGTH)}`,
         },
       },
     ];
@@ -174,13 +200,13 @@ export class SlackWebhookNotifier implements Notifier {
   }
 
   /**
-   * Slack Block Kit の 50ブロック制限を超えないようチャンク分割して生成
+   * Slack Block Kit の 50 ブロック制限を超えないようチャンク分割してダイジェストを生成する
    */
   buildDigestPayloads(digest: DigestNotification): SlackPayload[] {
-    const CHUNK_SIZE = 10;
+    const chunkSize = SLACK_LIMITS.DIGEST_CHUNK_SIZE;
     const chunks: AlertNotification[][] = [];
-    for (let i = 0; i < digest.items.length; i += CHUNK_SIZE) {
-      chunks.push(digest.items.slice(i, i + CHUNK_SIZE));
+    for (let i = 0; i < digest.items.length; i += chunkSize) {
+      chunks.push(digest.items.slice(i, i + chunkSize));
     }
     if (chunks.length === 0) {
       chunks.push([]);
@@ -192,7 +218,7 @@ export class SlackWebhookNotifier implements Notifier {
       const blocks: SlackBlock[] = [
         {
           type: 'header',
-          text: { type: 'plain_text', text: truncate(title, 148) },
+          text: { type: 'plain_text', text: truncate(title, SLACK_LIMITS.HEADER_MAX_LENGTH) },
         },
       ];
 
@@ -217,8 +243,8 @@ export class SlackWebhookNotifier implements Notifier {
                 type: 'mrkdwn',
                 text: [
                   `${emoji} *[${item.severity}] ${escapeSlackMrkdwn(item.titleJa)}* (${escapeSlackMrkdwn(targets)})`,
-                  truncate(escapeSlackMrkdwn(item.summaryJa), 400),
-                  `*対応:* ${truncate(escapeSlackMrkdwn(item.actionOrImpactJa), 250)}  |  ${linkText}`,
+                  truncate(escapeSlackMrkdwn(item.summaryJa), SLACK_LIMITS.DIGEST_SUMMARY_MAX_LENGTH),
+                  `*対応:* ${truncate(escapeSlackMrkdwn(item.actionOrImpactJa), SLACK_LIMITS.DIGEST_ACTION_MAX_LENGTH)}  |  ${linkText}`,
                 ].join('\n'),
               },
             },
@@ -245,7 +271,7 @@ export class SlackWebhookNotifier implements Notifier {
         text: title,
         attachments: [
           {
-            color: '#F1C40F',
+            color: NOTIFICATION_COLORS.DIGEST_ACCENT,
             blocks,
           },
         ],
@@ -253,7 +279,11 @@ export class SlackWebhookNotifier implements Notifier {
     });
   }
 
+  /**
+   * Slack Incoming Webhook へ JSON ペイロードを POST 送信する
+   */
   private async postToSlack(payload: SlackPayload): Promise<void> {
+    // Cloudflare Workers ランタイムの `Illegal invocation` 回避のためローカル変数へ取り出して呼ぶ
     const fetchFn = this.fetchFn;
     const res = await fetchFn(this.webhookUrl, {
       method: 'POST',

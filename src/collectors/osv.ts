@@ -1,3 +1,16 @@
+/**
+ * OSV.dev (Open Source Vulnerabilities) コレクター。
+ *
+ * `tech-stack.ts` に定義された Maven / npm パッケージを一括で `/v1/querybatch` に照会し、
+ * 直近更新分のみ詳細エンドポイント `/v1/vulns/{id}` を取得することで、
+ * Cloudflare Workers 無料枠のサブリクエスト数制限内に収めつつ最新脆弱性を収集する。
+ */
+import {
+  APP_CONSTANTS,
+  COLLECTOR_CONFIG,
+  DATE_CONSTANTS,
+  EXTERNAL_URLS,
+} from '../config/constants';
 import { TECH_STACK_PROFILE } from '../config/tech-stack';
 import type { RawCollectedItem } from '../types';
 import type { Collector, CollectorContext, CollectorResult } from './types';
@@ -37,11 +50,10 @@ interface OsvVulnDetail {
   }>;
 }
 
-/** 1回の実行で詳細取得する最大件数（Workers無料枠のサブリクエスト制限保護） */
-const MAX_OSV_DETAIL_FETCHES = 8;
-/** 直近30日以内に更新された脆弱性のみ詳細照会対象とする */
-const RECENT_WINDOW_DAYS = 30;
-
+/**
+ * SemVer の厳密なバージョン文字列（例: "3.4.1"）かを判定する。
+ * "3.4.x" のようなワイルドカード表記は OSV API の version パラメータに渡せないため除外する。
+ */
 function isExactVersion(version: string): boolean {
   return /^\d+\.\d+\.\d+([-.+][0-9A-Za-z.-]+)?$/.test(version.trim());
 }
@@ -54,6 +66,7 @@ export class OsvCollector implements Collector {
     const queries: OsvQuery[] = [];
     const queryStackNames: string[] = [];
 
+    // 各監視技術スタックから OSV バッチクエリを組み立てる
     for (const stack of TECH_STACK_PROFILE) {
       if (!stack.osvPackages || stack.osvPackages.length === 0) continue;
 
@@ -65,6 +78,7 @@ export class OsvCollector implements Collector {
             queryStackNames.push(stack.name);
           }
         } else {
+          // 厳密バージョン未指定の場合はパッケージ単位で広めに照会し、後段の AI で絞り込む
           queries.push({ package: pkg });
           queryStackNames.push(stack.name);
         }
@@ -75,21 +89,26 @@ export class OsvCollector implements Collector {
       return { source: this.source, items: [] };
     }
 
-    const batchRes = await fetchFn('https://api.osv.dev/v1/querybatch', {
+    const batchRes = await fetchFn(EXTERNAL_URLS.OSV_QUERY_BATCH_API, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'User-Agent': 'alert-worker/1.0' },
+      headers: {
+        'Content-Type': 'application/json',
+        'User-Agent': APP_CONSTANTS.USER_AGENT,
+      },
       body: JSON.stringify({ queries }),
     });
 
     if (!batchRes.ok) {
       const text = await batchRes.text();
-      throw new Error(`OSV querybatch failed (${batchRes.status}): ${text.slice(0, 200)}`);
+      throw new Error(
+        `OSV querybatch failed (${batchRes.status}): ${text.slice(0, COLLECTOR_CONFIG.ERROR_SNIPPET_MAX_LENGTH)}`,
+      );
     }
 
     const batchData = (await batchRes.json()) as OsvBatchResponse;
-    const cutoffMs = Date.now() - RECENT_WINDOW_DAYS * 24 * 60 * 60 * 1000;
+    const cutoffMs = Date.now() - COLLECTOR_CONFIG.OSV_RECENT_WINDOW_DAYS * DATE_CONSTANTS.MS_PER_DAY;
 
-    // 重複排除しつつ最近更新された順にソート
+    // 複数クエリで重複した OSV ID を統合しつつ、直近更新ウィンドウ内の候補だけを抽出
     const candidateMap = new Map<string, { id: string; modified: string; hints: Set<string> }>();
     (batchData.results ?? []).forEach((res, idx) => {
       const stackName = queryStackNames[idx] ?? 'Unknown';
@@ -110,25 +129,27 @@ export class OsvCollector implements Collector {
       }
     });
 
+    // 更新日時が新しい順に上位 N 件のみ詳細 API を取得（サブリクエスト上限対策）
     const sortedCandidates = [...candidateMap.values()]
       .sort((a, b) => b.modified.localeCompare(a.modified))
-      .slice(0, MAX_OSV_DETAIL_FETCHES);
+      .slice(0, COLLECTOR_CONFIG.OSV_MAX_DETAIL_FETCHES);
 
     const collected: RawCollectedItem[] = [];
     for (const cand of sortedCandidates) {
       const detailRes = await fetchFn(
-        `https://api.osv.dev/v1/vulns/${encodeURIComponent(cand.id)}`,
-        { headers: { 'User-Agent': 'alert-worker/1.0' } },
+        `${EXTERNAL_URLS.OSV_VULN_DETAIL_API_BASE}/${encodeURIComponent(cand.id)}`,
+        { headers: { 'User-Agent': APP_CONSTANTS.USER_AGENT } },
       );
       if (!detailRes.ok) continue;
 
       const detail = (await detailRes.json()) as OsvVulnDetail;
+      // GHSA と同一 CVE で名寄せできるよう CVE エイリアスを優先して externalId に採用
       const cveAlias = detail.aliases?.find((a) => a.startsWith('CVE-'));
       const externalId = cveAlias ?? detail.id;
       const advisoryUrl =
         detail.references?.find((r) => r.type === 'ADVISORY')?.url ??
         detail.references?.[0]?.url ??
-        `https://osv.dev/vulnerability/${detail.id}`;
+        `${EXTERNAL_URLS.OSV_WEB_VULN_BASE}/${detail.id}`;
 
       const affectedSummary = (detail.affected ?? [])
         .map((a) => {
@@ -139,7 +160,7 @@ export class OsvCollector implements Collector {
             .filter(Boolean);
           return `${name}${fixedVersions.length > 0 ? ` (修正版: ${fixedVersions.join(', ')})` : ''}`;
         })
-        .slice(0, 10);
+        .slice(0, COLLECTOR_CONFIG.OSV_MAX_AFFECTED_SUMMARY);
 
       collected.push({
         category: 'VULNERABILITY',

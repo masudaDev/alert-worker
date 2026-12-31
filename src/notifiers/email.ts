@@ -1,3 +1,10 @@
+/**
+ * Resend API を用いたメール通知クライアント。
+ *
+ * 即時アラート・日次ダイジェスト・システム通知それぞれについて、
+ * レスポンシブな HTML 本文とプレーンテキスト本文の両方を生成して送信する。
+ */
+import { EXTERNAL_URLS, NOTIFICATION_COLORS } from '../config/constants';
 import {
   type AlertNotification,
   type DigestNotification,
@@ -9,6 +16,7 @@ import {
   getVersionImpactLabel,
 } from './notifier';
 
+/** HTML 埋め込み時の XSS / レイアウト崩れ防止用エスケープ */
 function escapeHtml(text: string): string {
   return text
     .replace(/&/g, '&amp;')
@@ -18,6 +26,7 @@ function escapeHtml(text: string): string {
     .replace(/'/g, '&#39;');
 }
 
+/** Resend メール送信クライアントの設定オプション */
 export interface ResendEmailOptions {
   apiKey: string;
   from: string;
@@ -27,6 +36,10 @@ export interface ResendEmailOptions {
 export class ResendEmailNotifier implements Notifier {
   readonly name = 'email';
 
+  /**
+   * @param options Resend API キー・送信元・送信先リスト
+   * @param fetchFn テスト差し替え用の fetch 実装（Workers の `Illegal invocation` 回避のためラップ）
+   */
   constructor(
     private readonly options: ResendEmailOptions,
     private readonly fetchFn: typeof fetch = (input, init) => fetch(input, init),
@@ -44,7 +57,10 @@ export class ResendEmailNotifier implements Notifier {
 
   async sendSystemNotice(notice: SystemNotice): Promise<void> {
     const prefix = notice.level === 'ERROR' ? '[SYSTEM ERROR]' : '[HEARTBEAT]';
-    const color = notice.level === 'ERROR' ? '#9B59B6' : '#2ECC71';
+    const color =
+      notice.level === 'ERROR'
+        ? NOTIFICATION_COLORS.SYSTEM_ERROR
+        : NOTIFICATION_COLORS.SYSTEM_INFO;
     const subject = `${prefix} ${notice.title}`;
     const html = `
       <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; max-width: 680px; margin: 0 auto; color: #1f2937;">
@@ -58,6 +74,9 @@ export class ResendEmailNotifier implements Notifier {
     await this.sendEmail(subject, html, text);
   }
 
+  /**
+   * 即時アラート用の件名・HTML 本文・プレーンテキスト本文を組み立てる
+   */
   buildImmediateEmail(alert: AlertNotification): { subject: string; html: string; text: string } {
     const emoji = getSeverityEmoji(alert.severity, alert.incidentStatus);
     const categoryLabel = getCategoryLabel(alert.category);
@@ -133,6 +152,9 @@ export class ResendEmailNotifier implements Notifier {
     return { subject, html, text };
   }
 
+  /**
+   * 日次ダイジェスト用の件名・HTML 本文・プレーンテキスト本文を組み立てる
+   */
   buildDigestEmail(digest: DigestNotification): { subject: string; html: string; text: string } {
     const subject = `📋 [日次ダイジェスト] ${digest.dateLabel} 脆弱性情報 (${digest.items.length}件)`;
 
@@ -194,9 +216,13 @@ export class ResendEmailNotifier implements Notifier {
     return { subject, html, text };
   }
 
+  /**
+   * Resend REST API へメール送信リクエストを送出する
+   */
   private async sendEmail(subject: string, html: string, text: string): Promise<void> {
+    // Cloudflare Workers ランタイムの `Illegal invocation` 回避のためローカル変数へ取り出して呼ぶ
     const fetchFn = this.fetchFn;
-    const res = await fetchFn('https://api.resend.com/emails', {
+    const res = await fetchFn(EXTERNAL_URLS.RESEND_EMAILS_API, {
       method: 'POST',
       headers: {
         Authorization: `Bearer ${this.options.apiKey}`,

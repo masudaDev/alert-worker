@@ -1,9 +1,14 @@
+/**
+ * Azure DevOps Status API コレクター。
+ *
+ * Azure DevOps のサービス別・Geography 別の稼働状況を取得し、
+ * 対象地域（JP / GLOBAL / APAC / Japan / Asia）で healthy 以外の障害が発生している場合に抽出する。
+ * 正常（healthy）へ戻った際の復旧検知は `cloud-outage.ts` ジョブ側で行う。
+ */
+import { APP_CONSTANTS, EXTERNAL_URLS } from '../config/constants';
 import { AZURE_DEVOPS_TARGET_GEOGRAPHIES } from '../config/tech-stack';
 import type { RawCollectedItem } from '../types';
 import type { Collector, CollectorContext, CollectorResult } from './types';
-
-const AZURE_DEVOPS_STATUS_URL =
-  'https://status.dev.azure.com/_apis/status/health?api-version=7.1-preview.1';
 
 interface AzureDevOpsHealthResponse {
   status?: {
@@ -25,10 +30,10 @@ export class AzureDevOpsCollector implements Collector {
 
   async collect(ctx: CollectorContext): Promise<CollectorResult> {
     const fetchFn = ctx.fetchFn ?? fetch;
-    const res = await fetchFn(AZURE_DEVOPS_STATUS_URL, {
+    const res = await fetchFn(EXTERNAL_URLS.AZURE_DEVOPS_STATUS_API, {
       headers: {
         Accept: 'application/json',
-        'User-Agent': 'alert-worker/1.0',
+        'User-Agent': APP_CONSTANTS.USER_AGENT,
       },
     });
 
@@ -40,6 +45,7 @@ export class AzureDevOpsCollector implements Collector {
     const overallHealth = (data.status?.health ?? 'healthy').toLowerCase();
     const overallMessage = data.status?.message ?? '';
 
+    // 対象 Geography かつ healthy 以外のコンポーネントのみを抽出する
     const affectedEntries: Array<{ service: string; geography: string; health: string }> = [];
     for (const svc of data.services ?? []) {
       const svcId = svc.id ?? 'Azure DevOps';
@@ -73,7 +79,7 @@ export class AzureDevOpsCollector implements Collector {
         (e) => `- Service: ${e.service}, Geography: ${e.geography}, Health: ${e.health}`,
       );
 
-      // 同一障害の進行を追跡しやすいよう、対象サービス＋メッセージ先頭を安定キーにする
+      // 同一障害のステータス変化・復旧を追跡できるよう、影響サービス集合から決定的な ID を生成する
       const stableKey = `azdo-${affectedServices.sort().join('_').toLowerCase().replace(/[^a-z0-9_-]/g, '')}`;
 
       collected.push({
@@ -81,7 +87,7 @@ export class AzureDevOpsCollector implements Collector {
         source: 'AZURE_DEVOPS',
         externalId: stableKey,
         title: `Azure DevOps Status: ${overallHealth.toUpperCase()} (${affectedGeos.join(', ')})`,
-        url: 'https://status.dev.azure.com/',
+        url: EXTERNAL_URLS.AZURE_DEVOPS_STATUS_WEB,
         description: [
           `Overall Health: ${overallHealth}`,
           overallMessage ? `Status Message: ${overallMessage}` : '',

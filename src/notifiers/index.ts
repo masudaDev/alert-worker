@@ -1,14 +1,24 @@
+/**
+ * 環境変数 `NOTIFY_CHANNELS` に基づいて適切な `Notifier` インスタンスを組み立てるファクトリ。
+ *
+ * - `dryRun: true` の場合は外部送信を行わない `NoopNotifier` を返す
+ * - 複数チャネル指定時（例: `"slack,email"`）は `CompositeNotifier` でラップして並列送信する
+ */
+import { APP_CONSTANTS } from '../config/constants';
 import type { Env } from '../types';
 import { ResendEmailNotifier } from './email';
 import { CompositeNotifier, NoopNotifier, type Notifier } from './notifier';
 import { SlackWebhookNotifier } from './slack';
 
+/**
+ * 実行環境の設定に応じて通知クライアントを生成する
+ */
 export function createNotifier(env: Env, options?: { dryRun?: boolean }): Notifier {
   if (options?.dryRun) {
     return new NoopNotifier();
   }
 
-  const rawChannels = (env.NOTIFY_CHANNELS ?? 'slack')
+  const rawChannels = (env.NOTIFY_CHANNELS ?? APP_CONSTANTS.DEFAULT_NOTIFY_CHANNEL)
     .split(',')
     .map((c) => c.trim().toLowerCase())
     .filter(Boolean);

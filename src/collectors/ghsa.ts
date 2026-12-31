@@ -1,3 +1,11 @@
+/**
+ * GitHub Advisory Database (GHSA) コレクター。
+ *
+ * Maven / npm エコシステムのレビュー済みアドバイザリを最新更新順で取得し、
+ * `tech-stack.ts` のパッケージプレフィックスに一致する脆弱性のみを抽出する。
+ * `GITHUB_TOKEN` が設定されている場合は Bearer 認証を付与して API レート制限を緩和する。
+ */
+import { APP_CONSTANTS, COLLECTOR_CONFIG, EXTERNAL_URLS } from '../config/constants';
 import { matchGhsaPackage } from '../config/tech-stack';
 import type { RawCollectedItem } from '../types';
 import type { Collector, CollectorContext, CollectorResult } from './types';
@@ -25,8 +33,6 @@ interface GhsaAdvisory {
   }>;
 }
 
-const TARGET_ECOSYSTEMS = ['maven', 'npm'] as const;
-
 export class GhsaCollector implements Collector {
   readonly source = 'GHSA' as const;
 
@@ -34,22 +40,25 @@ export class GhsaCollector implements Collector {
     const fetchFn = ctx.fetchFn ?? fetch;
     const headers: Record<string, string> = {
       Accept: 'application/vnd.github+json',
-      'User-Agent': 'alert-worker/1.0',
-      'X-GitHub-Api-Version': '2022-11-28',
+      'User-Agent': APP_CONSTANTS.USER_AGENT,
+      'X-GitHub-Api-Version': COLLECTOR_CONFIG.GHSA_API_VERSION,
     };
     if (ctx.env.GITHUB_TOKEN) {
       headers.Authorization = `Bearer ${ctx.env.GITHUB_TOKEN}`;
     }
 
     const collected: RawCollectedItem[] = [];
+    // 複数エコシステム間で同一 CVE が重複ヒットするのを防ぐ
     const seenIds = new Set<string>();
 
-    for (const ecosystem of TARGET_ECOSYSTEMS) {
-      const url = `https://api.github.com/advisories?ecosystem=${ecosystem}&type=reviewed&per_page=50&sort=updated&direction=desc`;
+    for (const ecosystem of COLLECTOR_CONFIG.GHSA_TARGET_ECOSYSTEMS) {
+      const url = `${EXTERNAL_URLS.GHSA_ADVISORIES_API}?ecosystem=${ecosystem}&type=reviewed&per_page=${COLLECTOR_CONFIG.GHSA_PER_PAGE}&sort=updated&direction=desc`;
       const res = await fetchFn(url, { headers });
       if (!res.ok) {
         const text = await res.text();
-        throw new Error(`GHSA API (${ecosystem}) failed with HTTP ${res.status}: ${text.slice(0, 200)}`);
+        throw new Error(
+          `GHSA API (${ecosystem}) failed with HTTP ${res.status}: ${text.slice(0, COLLECTOR_CONFIG.ERROR_SNIPPET_MAX_LENGTH)}`,
+        );
       }
 
       const advisories = (await res.json()) as GhsaAdvisory[];
@@ -57,6 +66,7 @@ export class GhsaCollector implements Collector {
         const matchedStacks = new Set<string>();
         const affectedRanges: string[] = [];
 
+        // アドバイザリ内の各影響パッケージが監視対象スタックに該当するか照合
         for (const v of adv.vulnerabilities ?? []) {
           const eco = v.package?.ecosystem ?? ecosystem;
           const pkgName = v.package?.name ?? '';
@@ -74,6 +84,7 @@ export class GhsaCollector implements Collector {
 
         if (matchedStacks.size === 0) continue;
 
+        // OSV 等の他ソースと統合しやすいよう CVE ID を優先して externalId とする
         const externalId = adv.cve_id || adv.ghsa_id;
         if (seenIds.has(externalId)) continue;
         seenIds.add(externalId);
