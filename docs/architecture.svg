@@ -1,0 +1,334 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1440 810" width="1440" height="810" role="img" aria-labelledby="title desc">
+  <title id="title">alert-worker アーキテクチャ図</title>
+  <desc id="desc">Cloudflare Workers、D1、Gemini API による脆弱性および Azure / Microsoft 365 障害監視アーキテクチャ</desc>
+
+  <defs>
+    <!-- 背景グラデーション -->
+    <linearGradient id="bg-grad" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="100%" stop-color="#F8FAFC"/>
+    </linearGradient>
+
+    <!-- Cloudflare Workers コンテナ背景 -->
+    <linearGradient id="cf-box-grad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FFFBF5"/>
+      <stop offset="100%" stop-color="#FFF5EB"/>
+    </linearGradient>
+
+    <!-- カード用ドロップシャドウ -->
+    <filter id="card-shadow" x="-8%" y="-8%" width="116%" height="120%">
+      <feDropShadow dx="0" dy="4" stdDeviation="6" flood-color="#0F172A" flood-opacity="0.06"/>
+    </filter>
+    <filter id="pill-shadow" x="-8%" y="-15%" width="116%" height="140%">
+      <feDropShadow dx="0" dy="2" stdDeviation="4" flood-color="#0F172A" flood-opacity="0.05"/>
+    </filter>
+
+    <!-- 左・上アクセントバー用の角丸クリップ -->
+    <clipPath id="clip-outage">
+      <rect x="56" y="198" width="270" height="200" rx="12"/>
+    </clipPath>
+    <clipPath id="clip-vuln">
+      <rect x="56" y="424" width="270" height="190" rx="12"/>
+    </clipPath>
+    <clipPath id="clip-d1">
+      <rect x="390" y="628" width="314" height="136" rx="12"/>
+    </clipPath>
+    <clipPath id="clip-gemini">
+      <rect x="736" y="628" width="314" height="136" rx="12"/>
+    </clipPath>
+    <clipPath id="clip-email">
+      <rect x="1114" y="250" width="270" height="148" rx="12"/>
+    </clipPath>
+    <clipPath id="clip-slack">
+      <rect x="1114" y="424" width="270" height="148" rx="12"/>
+    </clipPath>
+
+    <!-- 矢印マーカー -->
+    <marker id="arrow-dark" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5" fill="none" stroke="#334155" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+    </marker>
+    <marker id="arrow-muted" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5" fill="none" stroke="#94A3B8" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+    </marker>
+  </defs>
+
+  <style>
+    .font-base {
+      font-family: 'Segoe UI', 'Hiragino Kaku Gothic ProN', 'Yu Gothic UI', 'Meiryo', 'Noto Sans JP', -apple-system, BlinkMacSystemFont, sans-serif;
+    }
+    .title { font-size: 31px; font-weight: 800; fill: #0F172A; letter-spacing: -0.3px; }
+    .subtitle { font-size: 16.5px; font-weight: 500; fill: #64748B; }
+    .section-label { font-size: 15.5px; font-weight: 700; fill: #334155; }
+    .cf-title { font-size: 19px; font-weight: 800; fill: #0F172A; }
+    .card-title { font-size: 16px; font-weight: 700; fill: #0F172A; }
+    .card-title-sm { font-size: 15px; font-weight: 700; fill: #0F172A; }
+    .inner-title { font-size: 15px; font-weight: 700; fill: #0F172A; }
+    .pill-title { font-size: 14px; font-weight: 700; fill: #0F172A; }
+    .pill-sub { font-size: 12px; font-weight: 500; fill: #475569; }
+    .body-text { font-size: 13px; font-weight: 500; fill: #334155; }
+    .sub-text { font-size: 12px; font-weight: 500; fill: #64748B; }
+    .mono-text { font-size: 12px; font-weight: 600; fill: #475569; font-family: 'Cascadia Code', 'SFMono-Regular', Consolas, monospace; }
+    .badge-text { font-size: 12px; font-weight: 600; fill: #334155; }
+  </style>
+
+  <!-- キャンバス背景 -->
+  <rect x="0" y="0" width="1440" height="810" rx="16" fill="url(#bg-grad)"/>
+
+  <!-- ヘッダー -->
+  <g class="font-base">
+    <rect x="56" y="44" width="6" height="62" rx="3" fill="#F38020"/>
+    <text x="76" y="74" class="title">alert-worker アーキテクチャ</text>
+    <text x="76" y="102" class="subtitle">Cloudflare Workers + D1 + Gemini API</text>
+  </g>
+
+  <!-- =================================================================== -->
+  <!-- 左列: 監視データソース -->
+  <!-- =================================================================== -->
+  <g class="font-base">
+    <text x="56" y="180" class="section-label">監視データソース</text>
+
+    <!-- カード A: クラウド障害情報 -->
+    <g filter="url(#card-shadow)">
+      <rect x="56" y="198" width="270" height="200" rx="12" fill="#FFFFFF" stroke="#E2E8F0" stroke-width="1"/>
+      <rect x="56" y="198" width="6" height="200" fill="#0078D4" clip-path="url(#clip-outage)"/>
+    </g>
+    <!-- クラウドアイコン -->
+    <path d="M 86 240 H 104 A 6 6 0 0 0 105 228.2 A 8.5 8.5 0 0 0 88.6 226 A 7 7 0 0 0 86 240 Z"
+          fill="none" stroke="#0078D4" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+    <!-- RSS アイコン -->
+    <g stroke="#94A3B8" stroke-width="1.8" fill="none" stroke-linecap="round">
+      <circle cx="290" cy="240" r="1.5" fill="#94A3B8" stroke="none"/>
+      <path d="M 289 233 A 8 8 0 0 1 297 241"/>
+      <path d="M 289 227 A 14 14 0 0 1 303 241"/>
+    </g>
+    <text x="80" y="268" class="card-title">クラウド障害情報</text>
+    <circle cx="85" cy="296" r="2.6" fill="#0078D4"/>
+    <text x="96" y="301" class="body-text">Azure Status RSS</text>
+    <circle cx="85" cy="324" r="2.6" fill="#0078D4"/>
+    <text x="96" y="329" class="body-text">Azure DevOps API</text>
+    <circle cx="85" cy="352" r="2.6" fill="#0078D4"/>
+    <text x="96" y="357" class="body-text">Microsoft 365</text>
+    <text x="96" y="376" class="sub-text">(公開フィード / Graph API)</text>
+
+    <!-- カード B: 脆弱性情報 -->
+    <g filter="url(#card-shadow)">
+      <rect x="56" y="424" width="270" height="190" rx="12" fill="#FFFFFF" stroke="#E2E8F0" stroke-width="1"/>
+      <rect x="56" y="424" width="6" height="190" fill="#475569" clip-path="url(#clip-vuln)"/>
+    </g>
+    <!-- シールドアイコン -->
+    <path d="M 94 446 L 105 450.5 V 459 C 105 466 100.2 471.5 94 474 C 87.8 471.5 83 466 83 459 V 450.5 Z"
+          fill="none" stroke="#475569" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+    <text x="80" y="498" class="card-title">脆弱性情報</text>
+    <circle cx="85" cy="528" r="2.6" fill="#475569"/>
+    <text x="96" y="533" class="body-text">GitHub Advisory (GHSA)</text>
+    <circle cx="85" cy="556" r="2.6" fill="#475569"/>
+    <text x="96" y="561" class="body-text">OSV.dev API</text>
+    <circle cx="85" cy="584" r="2.6" fill="#475569"/>
+    <text x="96" y="589" class="body-text">JVN RSS</text>
+  </g>
+
+  <!-- =================================================================== -->
+  <!-- 中央: Cloudflare Workers コンテナ -->
+  <!-- =================================================================== -->
+  <g class="font-base">
+    <rect x="390" y="152" width="660" height="398" rx="16" fill="url(#cf-box-grad)" stroke="#F38020" stroke-width="2.5"/>
+
+    <!-- Cloudflare アイコン + タイトル -->
+    <path d="M 424 192 H 445 A 6.5 6.5 0 0 0 446.5 179.5 A 9 9 0 0 0 429.5 176.5 A 7 7 0 0 0 424 192 Z"
+          fill="#F38020"/>
+    <text x="462" y="191" class="cf-title">Cloudflare Workers (alert-worker)</text>
+
+    <!-- 上部ピル 1: Cron スケジュール -->
+    <g filter="url(#pill-shadow)">
+      <rect x="418" y="216" width="388" height="68" rx="34" fill="#FFFFFF" stroke="#E2E8F0" stroke-width="1"/>
+    </g>
+    <!-- 時計アイコン -->
+    <g stroke="#475569" stroke-width="1.9" fill="none" stroke-linecap="round" stroke-linejoin="round">
+      <circle cx="450" cy="250" r="12"/>
+      <path d="M 450 243 V 250 L 455 253"/>
+    </g>
+    <text x="476" y="242" class="pill-title">Cron スケジュール</text>
+    <text x="476" y="264" class="pill-sub">10分: 障害 / 3時間: 脆弱性 / 毎朝 09:00 JST</text>
+
+    <!-- 上部ピル 2: 管理用 API -->
+    <g filter="url(#pill-shadow)">
+      <rect x="822" y="216" width="200" height="68" rx="34" fill="#FFFFFF" stroke="#E2E8F0" stroke-width="1"/>
+    </g>
+    <!-- レンチアイコン -->
+    <g stroke="#475569" stroke-width="1.9" fill="none" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M 858 242 A 6 6 0 0 0 850 250 L 842 258 A 2.2 2.2 0 0 0 845 261 L 853 253 A 6 6 0 0 0 861 245 L 857 248 L 854 245 Z"/>
+    </g>
+    <text x="876" y="242" class="pill-title">管理用 API</text>
+    <text x="876" y="264" class="mono-text">/health, /trigger/*</text>
+
+    <!-- 点線矢印（ピル → ジョブ・振り分け） -->
+    <path d="M 684 284 V 330" fill="none" stroke="#94A3B8" stroke-width="1.8" stroke-dasharray="5 4" marker-end="url(#arrow-muted)"/>
+    <path d="M 922 284 V 298 Q 922 308 912 308 H 766 Q 756 308 756 318 V 330"
+          fill="none" stroke="#94A3B8" stroke-width="1.8" stroke-dasharray="5 4" marker-end="url(#arrow-muted)"/>
+
+    <!-- 内部カード 1: 収集・1次フィルタ -->
+    <g filter="url(#card-shadow)">
+      <rect x="418" y="336" width="184" height="184" rx="12" fill="#FFFFFF" stroke="#E2E8F0" stroke-width="1"/>
+    </g>
+    <!-- 漏斗アイコン -->
+    <path d="M 498 362 H 522 L 513 374 V 385 L 507 382 V 374 Z"
+          fill="none" stroke="#334155" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>
+    <text x="510" y="416" text-anchor="middle" class="inner-title">収集・1次フィルタ</text>
+    <text x="510" y="444" text-anchor="middle" class="mono-text">tech-stack.ts</text>
+    <text x="510" y="468" text-anchor="middle" class="sub-text">対象技術・リージョン</text>
+    <text x="510" y="488" text-anchor="middle" class="sub-text">条件で絞り込み</text>
+
+    <!-- 内部カード 2: ジョブ・振り分け -->
+    <g filter="url(#card-shadow)">
+      <rect x="628" y="336" width="184" height="184" rx="12" fill="#FFFFFF" stroke="#E2E8F0" stroke-width="1"/>
+    </g>
+    <!-- ルーティングアイコン -->
+    <g stroke="#334155" stroke-width="1.9" fill="none" stroke-linecap="round" stroke-linejoin="round">
+      <circle cx="708" cy="366" r="2.5"/>
+      <circle cx="708" cy="382" r="2.5"/>
+      <path d="M 710.5 366 H 717 L 724 382 H 732"/>
+      <path d="M 710.5 382 H 717 L 724 366 H 732"/>
+      <path d="M 729 363 L 732 366 L 729 369"/>
+      <path d="M 729 379 L 732 382 L 729 385"/>
+    </g>
+    <text x="720" y="416" text-anchor="middle" class="inner-title">ジョブ・振り分け</text>
+    <text x="720" y="446" text-anchor="middle" class="body-text">障害監視 / 脆弱性監視</text>
+    <text x="720" y="468" text-anchor="middle" class="body-text">日次ダイジェスト</text>
+    <text x="720" y="492" text-anchor="middle" class="sub-text">重複排除・優先度判定</text>
+
+    <!-- 内部カード 3: 通知制御 -->
+    <g filter="url(#card-shadow)">
+      <rect x="838" y="336" width="184" height="184" rx="12" fill="#FFFFFF" stroke="#E2E8F0" stroke-width="1"/>
+    </g>
+    <!-- メガホンアイコン -->
+    <g stroke="#334155" stroke-width="1.9" fill="none" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M 918 370 H 923 L 936 363 V 385 L 923 378 H 918 Z"/>
+      <path d="M 922 378 L 924 386"/>
+      <path d="M 940 369 A 6 6 0 0 1 940 379"/>
+    </g>
+    <text x="930" y="416" text-anchor="middle" class="inner-title">通知制御</text>
+    <text x="930" y="444" text-anchor="middle" font-size="12" font-weight="700" fill="#DC2626">即時通知</text>
+    <text x="930" y="462" text-anchor="middle" font-size="11.5" font-weight="600" fill="#475569">CRITICAL・HIGH・障害</text>
+    <text x="930" y="486" text-anchor="middle" font-size="12" font-weight="700" fill="#D97706">日次まとめ</text>
+    <text x="930" y="504" text-anchor="middle" font-size="11.5" font-weight="600" fill="#475569">MEDIUM・LOW</text>
+
+    <!-- 内部カード間の矢印 -->
+    <path d="M 602 428 H 623" fill="none" stroke="#334155" stroke-width="2" marker-end="url(#arrow-dark)"/>
+    <path d="M 812 428 H 833" fill="none" stroke="#334155" stroke-width="2" marker-end="url(#arrow-dark)"/>
+  </g>
+
+  <!-- =================================================================== -->
+  <!-- 下段: Cloudflare D1 & Google Gemini API -->
+  <!-- =================================================================== -->
+  <g class="font-base">
+    <!-- 下左: Cloudflare D1 -->
+    <g filter="url(#card-shadow)">
+      <rect x="390" y="628" width="314" height="136" rx="12" fill="#FFFFFF" stroke="#E2E8F0" stroke-width="1"/>
+      <rect x="390" y="628" width="314" height="7" fill="#F38020" clip-path="url(#clip-d1)"/>
+    </g>
+    <!-- DB アイコン -->
+    <g stroke="#F38020" stroke-width="2" fill="none">
+      <ellipse cx="422" cy="662" rx="9" ry="3.8"/>
+      <path d="M 413 662 V 676 A 9 3.8 0 0 0 431 676 V 662"/>
+      <path d="M 413 669 A 9 3.8 0 0 0 431 669"/>
+    </g>
+    <text x="442" y="674" class="card-title">Cloudflare D1</text>
+    <!-- DB 名バッジ -->
+    <rect x="562" y="657" width="124" height="22" rx="11" fill="#FFF7ED" stroke="#FDBA74" stroke-width="1"/>
+    <text x="624" y="672" text-anchor="middle" font-size="11" font-weight="600" fill="#C2410C" font-family="'Cascadia Code', Consolas, monospace">alert-worker-db</text>
+
+    <text x="414" y="708" class="mono-text">alerts / job_runs / collector_state</text>
+    <text x="414" y="734" class="sub-text">既読管理・障害状態・日次まとめ蓄積</text>
+
+    <!-- 下右: Google Gemini API -->
+    <g filter="url(#card-shadow)">
+      <rect x="736" y="628" width="314" height="136" rx="12" fill="#FFFFFF" stroke="#E2E8F0" stroke-width="1"/>
+      <rect x="736" y="628" width="314" height="7" fill="#6366F1" clip-path="url(#clip-gemini)"/>
+    </g>
+    <!-- AI チップアイコン -->
+    <g stroke="#6366F1" stroke-width="1.9" fill="none" stroke-linecap="round">
+      <rect x="760" y="657" width="16" height="16" rx="3"/>
+      <rect x="765" y="662" width="6" height="6" rx="1" fill="#6366F1"/>
+      <path d="M 765 653 V 657 M 771 653 V 657 M 765 673 V 677 M 771 673 V 677 M 756 662 H 760 M 756 668 H 760 M 776 662 H 780 M 776 668 H 780"/>
+    </g>
+    <text x="790" y="674" class="card-title">Google Gemini API</text>
+    <!-- モデル名バッジ -->
+    <rect x="758" y="690" width="168" height="22" rx="11" fill="#EEF2FF" stroke="#C7D2FE" stroke-width="1"/>
+    <text x="842" y="705" text-anchor="middle" font-size="11" font-weight="600" fill="#4338CA" font-family="'Cascadia Code', Consolas, monospace">gemini-3.5-flash-lite</text>
+    <text x="936" y="705" class="sub-text">構造化出力</text>
+    <text x="758" y="736" class="body-text">対象判定・重要度評価・日本語要約</text>
+  </g>
+
+  <!-- =================================================================== -->
+  <!-- 右列: 通知先 -->
+  <!-- =================================================================== -->
+  <g class="font-base">
+    <text x="1114" y="232" class="section-label">通知先</text>
+
+    <!-- カード 1: メール (Resend API) -->
+    <g filter="url(#card-shadow)">
+      <rect x="1114" y="250" width="270" height="148" rx="12" fill="#FFFFFF" stroke="#E2E8F0" stroke-width="1"/>
+      <rect x="1114" y="250" width="6" height="148" fill="#0D9488" clip-path="url(#clip-email)"/>
+    </g>
+    <!-- メールアイコン -->
+    <g stroke="#0D9488" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round">
+      <rect x="1138" y="274" width="26" height="19" rx="3"/>
+      <path d="M 1139 276 L 1151 285 L 1163 276"/>
+    </g>
+    <text x="1138" y="324" class="card-title">メール (Resend API)</text>
+    <text x="1138" y="352" class="body-text">HTML アラート・日次まとめ</text>
+    <text x="1138" y="375" class="sub-text">重要度別カラー表示</text>
+
+    <!-- カード 2: Slack (Incoming Webhook) -->
+    <g filter="url(#card-shadow)">
+      <rect x="1114" y="424" width="270" height="148" rx="12" fill="#FFFFFF" stroke="#E2E8F0" stroke-width="1"/>
+      <rect x="1114" y="424" width="6" height="148" fill="#10B981" clip-path="url(#clip-slack)"/>
+    </g>
+    <!-- Slack 風アイコン -->
+    <g stroke="#10B981" stroke-width="3" stroke-linecap="round">
+      <line x1="1144" y1="448" x2="1144" y2="466"/>
+      <line x1="1154" y1="448" x2="1154" y2="466"/>
+      <line x1="1139" y1="453" x2="1159" y2="453"/>
+      <line x1="1139" y1="461" x2="1159" y2="461"/>
+    </g>
+    <text x="1138" y="498" class="card-title-sm">Slack (Incoming Webhook)</text>
+    <text x="1138" y="526" class="body-text">Block Kit 通知・日次まとめ</text>
+    <text x="1138" y="549" class="sub-text">環境変数で切替・併用可</text>
+  </g>
+
+  <!-- =================================================================== -->
+  <!-- コネクタ矢印 -->
+  <!-- =================================================================== -->
+  <g fill="none" stroke="#334155" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <!-- クラウド障害情報 → 収集・1次フィルタ -->
+    <path d="M 326 298 H 348 Q 358 298 358 308 V 394 Q 358 404 368 404 H 413" marker-end="url(#arrow-dark)"/>
+    <!-- 脆弱性情報 → 収集・1次フィルタ -->
+    <path d="M 326 519 H 348 Q 358 519 358 509 V 462 Q 358 452 368 452 H 413" marker-end="url(#arrow-dark)"/>
+
+    <!-- 通知制御 → メール -->
+    <path d="M 1022 404 H 1070 Q 1080 404 1080 394 V 334 Q 1080 324 1090 324 H 1109" marker-end="url(#arrow-dark)"/>
+    <!-- 通知制御 → Slack -->
+    <path d="M 1022 452 H 1070 Q 1080 452 1080 462 V 488 Q 1080 498 1090 498 H 1109" marker-end="url(#arrow-dark)"/>
+
+    <!-- ジョブ・振り分け ↔ Cloudflare D1 -->
+    <path d="M 684 525 V 576 Q 684 586 674 586 H 557 Q 547 586 547 596 V 623"
+          marker-start="url(#arrow-dark)" marker-end="url(#arrow-dark)"/>
+
+    <!-- ジョブ・振り分け ↔ Google Gemini API -->
+    <path d="M 756 525 V 576 Q 756 586 766 586 H 883 Q 893 586 893 596 V 623"
+          marker-start="url(#arrow-dark)" marker-end="url(#arrow-dark)"/>
+  </g>
+
+  <!-- 双方向矢印上のラベルピル -->
+  <g class="font-base">
+    <g filter="url(#pill-shadow)">
+      <rect x="554" y="572" width="160" height="28" rx="14" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1"/>
+    </g>
+    <text x="634" y="590" text-anchor="middle" class="badge-text">状態管理・日次キュー</text>
+
+    <g filter="url(#pill-shadow)">
+      <rect x="760" y="572" width="130" height="28" rx="14" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1"/>
+    </g>
+    <text x="825" y="590" text-anchor="middle" class="badge-text">AI 分析・要約</text>
+  </g>
+</svg>
