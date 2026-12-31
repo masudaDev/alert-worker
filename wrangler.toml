@@ -1,0 +1,30 @@
+name = "alert-worker"
+main = "src/index.ts"
+compatibility_date = "2025-05-01"
+
+[triggers]
+crons = [
+  "*/10 * * * *", # 10分おき: Azure / Azure DevOps / Microsoft 365 障害監視
+  "0 */3 * * *",  # 3時間おき: 脆弱性・緊急アップデート監視
+  "0 0 * * *"     # 毎日 09:00 JST (00:00 UTC): 日次ダイジェスト & 月曜ハートビート
+]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "alert-worker-db"
+database_id = "REPLACE_WITH_YOUR_D1_DATABASE_ID"
+migrations_dir = "migrations"
+
+[vars]
+# 通知チャネル: "slack" | "email" | "slack,email"
+NOTIFY_CHANNELS = "slack"
+# Gemini モデル ID
+GEMINI_MODEL = "gemini-3.5-flash-lite"
+# 1回の脆弱性チェック Cron で Gemini に渡す最大件数（無料枠対策）
+MAX_VULN_ANALYZE_PER_RUN = "10"
+# 毎週月曜 09:00 JST に稼働ハートビートを送信するか ("true" | "false")
+ENABLE_WEEKLY_HEARTBEAT = "true"
+# メール通知時の送信元 (Resend)
+EMAIL_FROM = "Alert Worker <onboarding@resend.dev>"
+# メール通知時の送信先（複数可: カンマ区切り。Secrets へ移しても可）
+EMAIL_TO = ""
