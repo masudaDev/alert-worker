@@ -16,7 +16,7 @@ import { JobRunRepository } from './db/repository';
 import { runCloudOutageJob } from './jobs/cloud-outage';
 import { runDailyDigestJob } from './jobs/daily-digest';
 import { runVulnerabilityJob } from './jobs/vulnerability';
-import { createNotifier } from './notifiers';
+import { createNotifier, notifyScheduledCrashSafely } from './notifiers';
 import type { Env } from './types';
 import { formatJstDateTime } from './utils/date';
 
@@ -71,20 +71,25 @@ export default {
    */
   async scheduled(controller: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
     const task = (async () => {
-      switch (controller.cron) {
-        case CRON_SCHEDULES.CLOUD_OUTAGE:
-          await runCloudOutageJob(env);
-          break;
-        case CRON_SCHEDULES.VULNERABILITY:
-          await runVulnerabilityJob(env);
-          break;
-        case CRON_SCHEDULES.DAILY_DIGEST:
-          await runDailyDigestJob(env);
-          break;
-        default:
-          // ローカル開発時 (`wrangler dev --test-scheduled`) 等のフォールバック
-          await runCloudOutageJob(env);
-          break;
+      try {
+        switch (controller.cron) {
+          case CRON_SCHEDULES.CLOUD_OUTAGE:
+            await runCloudOutageJob(env);
+            break;
+          case CRON_SCHEDULES.VULNERABILITY:
+            await runVulnerabilityJob(env);
+            break;
+          case CRON_SCHEDULES.DAILY_DIGEST:
+            await runDailyDigestJob(env);
+            break;
+          default:
+            // ローカル開発時 (`wrangler dev --test-scheduled`) 等のフォールバック
+            await runCloudOutageJob(env);
+            break;
+        }
+      } catch (err) {
+        // ジョブ起動前の設定不備や想定外例外で停止した場合も必ずシステムエラー通知を試みる
+        await notifyScheduledCrashSafely(env, controller.cron, err);
       }
     })();
 

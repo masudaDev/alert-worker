@@ -12,6 +12,7 @@
 import type {
   ActionableSeverity,
   AlertCategory,
+  JobType,
   Severity,
   VersionImpact,
 } from '../types';
@@ -128,11 +129,16 @@ export const JOB_LIMITS = {
   DIGEST_MAX_ITEMS: 50,
   /** job_runs.error_message に保存する最大文字数 */
   ERROR_LOG_MAX_LENGTH: 2000,
-  /** 連続失敗時にシステムエラー通知を送るしきい値回数 */
-  CONSECUTIVE_FAILURE_ALERT_THRESHOLD: 3,
   /** 直近ジョブ実行履歴取得のデフォルト件数 */
   DEFAULT_RECENT_RUNS_LIMIT: 5,
 } as const;
+
+/** システムエラー通知などで使う定期ジョブの日本語表示名 */
+export const JOB_TYPE_LABELS: Readonly<Record<JobType, string>> = {
+  CLOUD_OUTAGE: 'クラウド障害監視ジョブ (Azure/M365)',
+  VULNERABILITY: '脆弱性監視ジョブ',
+  DIGEST: '日次ダイジェストジョブ',
+};
 
 /**
  * 重要度の大小比較用ランク（格上げ判定や通知抑制の比較に使用）

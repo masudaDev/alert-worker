@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { GeminiAnalyzer } from '../src/analyzer/gemini';
 import type { Collector } from '../src/collectors/types';
+import worker from '../src/index';
 import { runCloudOutageJob } from '../src/jobs/cloud-outage';
 import { runVulnerabilityJob } from '../src/jobs/vulnerability';
 import type {
@@ -322,6 +323,145 @@ describe('Job notification routing', () => {
     expect(alerts.get('M365_PUBLIC:MO-ACTIVE-1')?.incident_status).toBe('RESOLVED');
     expect(webhookMock).toHaveBeenCalledTimes(2);
 
+    webhookMock.mockRestore();
+  });
+
+  it('immediately sends a system error notice on PARTIAL_ERROR (e.g. Gemini API failure)', async () => {
+    const { db } = createMockD1();
+    const webhookMock = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValue(new Response('ok', { status: 200 }));
+
+    const env = {
+      DB: db,
+      NOTIFY_CHANNELS: 'slack',
+      SLACK_WEBHOOK_URL: 'https://hooks.slack.com/services/test',
+      GEMINI_API_KEY: 'key',
+      ADMIN_API_TOKEN: 'token',
+    } as Env;
+
+    const fakeCollector: Collector = {
+      source: 'GHSA',
+      async collect() {
+        return {
+          source: 'GHSA',
+          items: [
+            {
+              category: 'VULNERABILITY',
+              source: 'GHSA',
+              externalId: 'CVE-2026-9999',
+              title: 'Sample vuln',
+              url: 'https://example.com/9999',
+              description: 'Details',
+              matchedHints: ['React'],
+            },
+          ],
+        };
+      },
+    };
+
+    const failingAnalyzer = {
+      async analyzeVulnerability() {
+        throw new Error('Gemini quota exceeded');
+      },
+    } as unknown as GeminiAnalyzer;
+
+    const summary = await runVulnerabilityJob(env, { dryRun: false }, {
+      collectors: [fakeCollector],
+      analyzer: failingAnalyzer,
+    });
+
+    expect(summary.status).toBe('PARTIAL_ERROR');
+    expect(summary.errors).toHaveLength(1);
+    expect(webhookMock).toHaveBeenCalledTimes(1);
+
+    const payload = JSON.parse(String(webhookMock.mock.calls[0]?.[1]?.body));
+    expect(payload.text).toContain('脆弱性監視ジョブでエラーが発生しました (PARTIAL_ERROR)');
+    expect(JSON.stringify(payload)).toContain('Gemini quota exceeded');
+
+    webhookMock.mockRestore();
+  });
+
+  it('immediately sends a system error notice on FAILED cloud outage job, and suppresses notice on dryRun', async () => {
+    const { db } = createMockD1();
+    const webhookMock = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValue(new Response('ok', { status: 200 }));
+
+    const env = {
+      DB: db,
+      NOTIFY_CHANNELS: 'slack',
+      SLACK_WEBHOOK_URL: 'https://hooks.slack.com/services/test',
+      GEMINI_API_KEY: 'key',
+      ADMIN_API_TOKEN: 'token',
+    } as Env;
+
+    const failingCollector: Collector = {
+      source: 'AZURE_STATUS',
+      async collect() {
+        throw new Error('Azure feed HTTP 503');
+      },
+    };
+
+    // dryRun=true の場合はエラー通知を送信しない
+    const dryRes = await runCloudOutageJob(env, { dryRun: true }, {
+      collectors: [failingCollector],
+    });
+    expect(dryRes.status).toBe('FAILED');
+    expect(webhookMock).toHaveBeenCalledTimes(0);
+
+    // 本番実行時は 1 回目の失敗でも即座にエラー通知を送信する
+    const prodRes = await runCloudOutageJob(env, { dryRun: false }, {
+      collectors: [failingCollector],
+    });
+    expect(prodRes.status).toBe('FAILED');
+    expect(webhookMock).toHaveBeenCalledTimes(1);
+
+    const payload = JSON.parse(String(webhookMock.mock.calls[0]?.[1]?.body));
+    expect(payload.text).toContain('クラウド障害監視ジョブ (Azure/M365)でエラーが発生しました (FAILED)');
+    expect(JSON.stringify(payload)).toContain('Azure feed HTTP 503');
+
+    webhookMock.mockRestore();
+  });
+
+  it('sends a single crash notice when scheduled() fails with an unexpected D1 error', async () => {
+    const brokenDb = {
+      prepare() {
+        throw new Error('D1 connection lost');
+      },
+    } as unknown as D1Database;
+
+    const webhookMock = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValue(new Response('ok', { status: 200 }));
+    const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    const env = {
+      DB: brokenDb,
+      NOTIFY_CHANNELS: 'slack',
+      SLACK_WEBHOOK_URL: 'https://hooks.slack.com/services/test',
+      GEMINI_API_KEY: 'key',
+      ADMIN_API_TOKEN: 'token',
+    } as Env;
+
+    let scheduledPromise: Promise<unknown> | undefined;
+    await worker.scheduled(
+      { cron: '0 0 * * *' } as ScheduledController,
+      env,
+      {
+        waitUntil(p: Promise<unknown>) {
+          scheduledPromise = p;
+        },
+      } as unknown as ExecutionContext,
+    );
+    await scheduledPromise;
+
+    expect(webhookMock).toHaveBeenCalledTimes(1);
+    const payload = JSON.parse(String(webhookMock.mock.calls[0]?.[1]?.body));
+    expect(payload.text).toContain('想定外エラーで停止しました');
+    expect(JSON.stringify(payload)).toContain('D1 connection lost');
+
+    consoleErrorSpy.mockRestore();
     webhookMock.mockRestore();
   });
 });
