@@ -12,12 +12,12 @@ crons = [
 [[d1_databases]]
 binding = "DB"
 database_name = "alert-worker-db"
-database_id = "REPLACE_WITH_YOUR_D1_DATABASE_ID"
+database_id = "8472e738-397b-4768-8dd2-6b4c2988ec7a"
 migrations_dir = "migrations"
 
 [vars]
 # 通知チャネル: "slack" | "email" | "slack,email"
-NOTIFY_CHANNELS = "slack"
+NOTIFY_CHANNELS = "email"
 # Gemini モデル ID
 GEMINI_MODEL = "gemini-3.5-flash-lite"
 # 1回の脆弱性チェック Cron で Gemini に渡す最大件数（無料枠対策）
@@ -26,5 +26,4 @@ MAX_VULN_ANALYZE_PER_RUN = "10"
 ENABLE_WEEKLY_HEARTBEAT = "true"
 # メール通知時の送信元 (Resend)
 EMAIL_FROM = "Alert Worker <onboarding@resend.dev>"
-# メール通知時の送信先（複数可: カンマ区切り。Secrets へ移しても可）
-EMAIL_TO = ""
+# メール通知時の送信先（複数可: カンマ区切り。`npx.cmd wrangler secret put EMAIL_TO` で設定）

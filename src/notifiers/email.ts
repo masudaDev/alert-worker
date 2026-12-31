@@ -29,7 +29,7 @@ export class ResendEmailNotifier implements Notifier {
 
   constructor(
     private readonly options: ResendEmailOptions,
-    private readonly fetchFn: typeof fetch = fetch,
+    private readonly fetchFn: typeof fetch = (input, init) => fetch(input, init),
   ) {}
 
   async sendImmediateAlert(alert: AlertNotification): Promise<void> {
@@ -195,7 +195,8 @@ export class ResendEmailNotifier implements Notifier {
   }
 
   private async sendEmail(subject: string, html: string, text: string): Promise<void> {
-    const res = await this.fetchFn('https://api.resend.com/emails', {
+    const fetchFn = this.fetchFn;
+    const res = await fetchFn('https://api.resend.com/emails', {
       method: 'POST',
       headers: {
         Authorization: `Bearer ${this.options.apiKey}`,

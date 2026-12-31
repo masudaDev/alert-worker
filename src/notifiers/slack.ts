@@ -36,7 +36,7 @@ export class SlackWebhookNotifier implements Notifier {
 
   constructor(
     private readonly webhookUrl: string,
-    private readonly fetchFn: typeof fetch = fetch,
+    private readonly fetchFn: typeof fetch = (input, init) => fetch(input, init),
   ) {}
 
   async sendImmediateAlert(alert: AlertNotification): Promise<void> {
@@ -254,7 +254,8 @@ export class SlackWebhookNotifier implements Notifier {
   }
 
   private async postToSlack(payload: SlackPayload): Promise<void> {
-    const res = await this.fetchFn(this.webhookUrl, {
+    const fetchFn = this.fetchFn;
+    const res = await fetchFn(this.webhookUrl, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),

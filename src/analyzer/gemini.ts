@@ -96,7 +96,7 @@ export class GeminiAnalyzer {
   constructor(
     private readonly apiKey: string,
     model?: string,
-    private readonly fetchFn: typeof fetch = fetch,
+    private readonly fetchFn: typeof fetch = (input, init) => fetch(input, init),
   ) {
     this.model = model && model.trim().length > 0 ? model.trim() : DEFAULT_GEMINI_MODEL;
   }
@@ -151,7 +151,8 @@ export class GeminiAnalyzer {
       },
     };
 
-    const res = await this.fetchFn(endpoint, {
+    const fetchFn = this.fetchFn;
+    const res = await fetchFn(endpoint, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
