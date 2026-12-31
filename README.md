@@ -30,6 +30,62 @@
 
 ---
 
+## フォルダ構成
+
+```text
+alert-worker/
+├── docs/
+│   ├── architecture.svg        # システムアーキテクチャ図
+│   └── specification.md        # 詳細仕様書
+├── migrations/
+│   └── 0001_init.sql           # Cloudflare D1 初期スキーマ定義
+├── src/
+│   ├── index.ts                # Workers エントリポイント（Cron / 管理用 HTTP API）
+│   ├── types.ts                # 共通ドメイン型・Env・DB レコード型定義
+│   ├── analyzer/               # Gemini API 分析モジュール
+│   │   ├── gemini.ts           # Structured Outputs クライアント
+│   │   └── prompts.ts          # 脆弱性・障害分析用プロンプト生成
+│   ├── collectors/             # 外部ソース収集・1次フィルタ群
+│   │   ├── types.ts            # コレクター共通インターフェース
+│   │   ├── azure-status.ts     # Azure Status RSS 収集
+│   │   ├── azure-devops.ts     # Azure DevOps Status API 収集
+│   │   ├── m365-public.ts      # Microsoft 365 パブリックフィード収集
+│   │   ├── m365-graph.ts       # Microsoft Graph Service Health API 収集（任意）
+│   │   ├── ghsa.ts             # GitHub Advisory Database 収集
+│   │   ├── osv.ts              # OSV.dev Batch API 収集
+│   │   └── jvn.ts              # JVN RSS (RDF) 収集
+│   ├── config/                 # 設定・定数管理
+│   │   ├── constants.ts        # URL・Cron 式・制限値・通知表示などの定数一括管理
+│   │   └── tech-stack.ts       # 監視対象技術・バージョン・クラウドサービス定義
+│   ├── db/
+│   │   └── repository.ts       # Cloudflare D1 リポジトリ（alerts / job_runs / collector_state）
+│   ├── jobs/                   # 定期実行ジョブ
+│   │   ├── cloud-outage.ts     # Azure / M365 障害監視ジョブ（10分おき）
+│   │   ├── vulnerability.ts    # 脆弱性監視ジョブ（3時間おき）
+│   │   └── daily-digest.ts     # 日次ダイジェスト & 月曜ハートビート（毎日 09:00 JST）
+│   ├── notifiers/              # 通知チャネル実装
+│   │   ├── index.ts            # 環境変数に応じた Notifier ファクトリ
+│   │   ├── notifier.ts         # 共通インターフェース・Composite / Noop 実装
+│   │   ├── email.ts            # Resend API HTML メール通知
+│   │   └── slack.ts            # Slack Incoming Webhook (Block Kit) 通知
+│   └── utils/                  # 共通ユーティリティ
+│       ├── date.ts             # JST 日時フォーマット・曜日判定
+│       ├── hash.ts             # SHA-256 ハッシュ計算（重複・変更検知用）
+│       └── xml.ts              # RSS / RDF / Atom 軽量パーサ
+├── tests/                      # Vitest ユニットテスト
+│   ├── jobs.test.ts            # ジョブ実行・重複排除・復旧検知テスト
+│   ├── notifiers.test.ts       # Slack / Email ペイロード・チャンク分割テスト
+│   ├── routing.test.ts         # 管理用 API ルーティング・認証テスト
+│   ├── tech-stack.test.ts      # 技術スタック・リージョン1次フィルタテスト
+│   └── xml.test.ts             # XML / RSS パーステスト
+├── .dev.vars.example           # ローカル開発用シークレット設定テンプレート
+├── package.json                # 依存パッケージ・npm スクリプト定義
+├── tsconfig.json               # TypeScript コンパイル設定
+└── wrangler.toml               # Cloudflare Workers / D1 / Cron 設定
+```
+
+---
+
 ## セットアップ手順
 
 ### 1. 依存パッケージのインストール
