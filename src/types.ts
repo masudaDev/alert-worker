@@ -76,7 +76,7 @@ export interface Env {
   SLACK_WEBHOOK_URL?: string;
   /** Resend API キー（NOTIFY_CHANNELS に email を含む場合必須） */
   RESEND_API_KEY?: string;
-  /** GitHub API レート制限緩和用トークン（任意・Public Read のみ） */
+  /** GitHub API レート制限緩和用トークン（推奨・Public Read のみ） */
   GITHUB_TOKEN?: string;
   /** Microsoft Graph API 用 Entra ID テナント ID（任意） */
   M365_TENANT_ID?: string;

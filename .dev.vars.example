@@ -11,7 +11,8 @@ SLACK_WEBHOOK_URL="https://hooks.slack.com/services/<WORKSPACE_ID>/<CHANNEL_ID>/
 RESEND_API_KEY="your-resend-api-key"
 EMAIL_TO="you@example.com"
 
-# 任意・推奨: GitHub Advisory API のレート制限緩和用（権限不要・Public Read のみ）
+# 推奨: GitHub Advisory API のレート制限緩和用（権限不要・Public Read のみ）
+# Cloudflare Workers 共有 IP による未認証 403 制限回避のため本番環境では設定推奨
 GITHUB_TOKEN=""
 
 # 任意: Microsoft 365 Graph Service Health API（Entra ID アプリ登録できる場合のみ設定）

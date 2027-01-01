@@ -137,7 +137,7 @@ npx wrangler secret put SLACK_WEBHOOK_URL
 npx wrangler secret put RESEND_API_KEY
 npx wrangler secret put EMAIL_TO
 
-# 任意・推奨 (GHSA レート制限緩和 / Public read のみ)
+# 推奨 (GHSA レート制限緩和 / Public read のみ・Cloudflare Workers 共有 IP の 403 回避)
 npx wrangler secret put GITHUB_TOKEN
 
 # 任意 (M365 Graph Service Health API を使う場合)

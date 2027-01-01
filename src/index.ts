@@ -4,6 +4,7 @@
  * - `scheduled`: Cron Triggers（10分おきの障害監視 / 3時間おきの脆弱性監視 / 毎朝の日次ダイジェスト）を実行
  * - `fetch`: Bearer トークン認証付きの管理用 HTTP API（/health・手動トリガー）を提供
  */
+import { GhsaCollector } from './collectors/ghsa';
 import { M365GraphCollector } from './collectors/m365-graph';
 import {
   API_PATHS,
@@ -120,6 +121,7 @@ export default {
           timestampJst: formatJstDateTime(),
           notifyChannels: env.NOTIFY_CHANNELS ?? APP_CONSTANTS.DEFAULT_NOTIFY_CHANNEL,
           geminiModel: env.GEMINI_MODEL ?? GEMINI_CONFIG.DEFAULT_MODEL,
+          ghsaTokenConfigured: GhsaCollector.hasToken(env),
           m365GraphEnabled: M365GraphCollector.isConfigured(env),
           configuredVersions: TECH_STACK_PROFILE.map((s) => ({
             name: s.name,

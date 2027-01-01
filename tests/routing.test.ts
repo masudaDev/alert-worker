@@ -464,4 +464,37 @@ describe('Job notification routing', () => {
     consoleErrorSpy.mockRestore();
     webhookMock.mockRestore();
   });
+
+  it('reports ghsaTokenConfigured status accurately on /health', async () => {
+    const { db } = createMockD1();
+    const baseEnv = {
+      DB: db,
+      NOTIFY_CHANNELS: 'slack',
+      SLACK_WEBHOOK_URL: 'https://hooks.slack.com/services/test',
+      GEMINI_API_KEY: 'key',
+      ADMIN_API_TOKEN: 'admin-secret',
+    } as Env;
+
+    const healthWithoutToken = await worker.fetch(
+      new Request('https://example.com/health', {
+        headers: { Authorization: 'Bearer admin-secret' },
+      }),
+      baseEnv,
+      {} as ExecutionContext,
+    );
+    const bodyWithoutToken = (await healthWithoutToken.json()) as {
+      ghsaTokenConfigured: boolean;
+    };
+    expect(bodyWithoutToken.ghsaTokenConfigured).toBe(false);
+
+    const healthWithToken = await worker.fetch(
+      new Request('https://example.com/health', {
+        headers: { Authorization: 'Bearer admin-secret' },
+      }),
+      { ...baseEnv, GITHUB_TOKEN: 'ghp_configured' },
+      {} as ExecutionContext,
+    );
+    const bodyWithToken = (await healthWithToken.json()) as { ghsaTokenConfigured: boolean };
+    expect(bodyWithToken.ghsaTokenConfigured).toBe(true);
+  });
 });
